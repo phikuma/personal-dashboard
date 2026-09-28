@@ -97,10 +97,20 @@ def triage_prompt(
     all_lists: list[str],
 ) -> str:
     """The user message for a triage run. `subtasks` is (title, done) pairs."""
+    lines = _task_lines(task, now_local, timezone, list_name, task_tags, subtasks, "待分析的任务：")
+    lines += [
+        "",
+        f"已有标签：{'、'.join(all_tags) or '无'}",
+        f"已有清单：{'、'.join(all_lists) or '无'}",
+    ]
+    return "\n".join(lines)
+
+
+def _task_lines(task, now_local, timezone, list_name, task_tags, subtasks, heading):
     lines = [
         f"现在是 {now_local:%Y-%m-%d %H:%M}（{timezone}）。",
         "",
-        "待分析的任务：",
+        heading,
         f"- id：{task.id}",
         f"- 标题：{task.title}",
         f"- 所在清单：{list_name}",
@@ -113,9 +123,83 @@ def triage_prompt(
     if subtasks:
         lines.append("- 已有子任务：")
         lines += [f"  - [{'x' if done else ' '}] {title}" for title, done in subtasks]
+    return lines
+
+
+EXECUTE_INSTRUCTIONS = """\
+你是用户的个人助理，这次要实际完成任务。
+当前目录是你的家（git 仓库）内的任务工作区 tasks/<task-id>/，遵循仓库根目录 AGENTS.md。
+把 Markdown 报告、笔记、脚本、数据等交付物放在任务工作区，使用清晰的文件名。
+对未来任务有帮助的长期笔记放在家目录 memory/，可复用脚本放在 tools/。
+shell 命令没有网络访问能力；调研使用网页搜索工具，在报告中引用来源 URL。
+不要运行 git commit，系统会在运行前后自动保存快照。
+可用 todo 工具 search_tasks、get_task 获取上下文；需要用户决定或亲自完成的事项，
+用 create_task 创建 assignee 为 me 的子任务，parent_id 设为当前任务 id。
+绝不尝试完成或删除任务。遇到阻碍就停下来，在 questions 说明需要用户提供的信息，不要猜测。
+最终回答必须符合输出 schema；report 用中文 Markdown 说明做了什么、结论是什么、文件在哪里，
+文件路径相对你的家目录。summary 简短具体，outcome 如实选 done、partial 或 blocked。
+"""
+
+EXECUTE_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["summary", "outcome", "report", "files", "questions", "next_steps"],
+    "properties": {
+        "summary": {"type": "string"},
+        "outcome": {"type": "string", "enum": ["done", "partial", "blocked"]},
+        "report": {"type": "string"},
+        "files": _STRINGS,
+        "questions": _STRINGS,
+        "next_steps": _STRINGS,
+    },
+}
+
+
+def execute_prompt(
+    task,
+    *,
+    now_local: datetime,
+    timezone: str,
+    list_name: str,
+    task_tags: list[str],
+    subtasks: list[tuple[str, bool]],
+    message: str | None,
+    triage: dict | None,
+) -> str:
+    lines = _task_lines(task, now_local, timezone, list_name, task_tags, subtasks, "待执行的任务：")
+    if triage:
+        lines += ["", "用户已审阅以下分析：", f"摘要：{triage['summary']}"]
+        for key, label in (
+            ("agent_can_do", "可直接完成"),
+            ("questions", "待回答问题"),
+            ("subtasks", "建议子任务"),
+        ):
+            lines.append(f"{label}：")
+            lines.extend(f"- {item}" for item in triage[key])
+    if message:
+        lines += ["", "用户补充要求：", message]
+    lines += ["", "现在开始实际完成这项任务。"]
+    return "\n".join(lines)
+
+
+def followup_prompt(message: str) -> str:
+    return f"用户的验收反馈或追问：\n{message}\n\n请继续处理，最终回答仍须符合输出 schema。"
+
+
+def scheduled_prompt(
+    task,
+    *,
+    occurrence: str,
+    now_local: datetime,
+    timezone: str,
+    list_name: str,
+    task_tags: list[str],
+) -> str:
+    lines = _task_lines(task, now_local, timezone, list_name, task_tags, [], "定时任务：")
     lines += [
         "",
-        f"已有标签：{'、'.join(all_tags) or '无'}",
-        f"已有清单：{'、'.join(all_lists) or '无'}",
+        f"这是重复任务在 {occurrence} 的一次运行，每次使用新的会话。",
+        "先读取工作区内的 notes.md（如果存在），结束时更新它，记录下次运行需要知道的信息。",
+        "现在开始执行，最终回答须符合输出 schema。",
     ]
     return "\n".join(lines)

@@ -36,11 +36,24 @@ class CodexAdapter:
         env = {**os.environ, "NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost"}
         if config.codex_home is not None:
             env["CODEX_HOME"] = str(config.codex_home.resolve())
+        cache_home = (config.data_dir / "agent-env").resolve()
+        for key, folder in (
+            ("UV_CACHE_DIR", "uv-cache"),
+            ("UV_TOOL_DIR", "uv-tools"),
+            ("UV_PYTHON_INSTALL_DIR", "uv-python"),
+            ("npm_config_cache", "npm-cache"),
+            ("PIP_CACHE_DIR", "pip-cache"),
+            ("XDG_CACHE_HOME", "cache"),
+        ):
+            env[key] = str(cache_home / folder)
+        roots = [str((config.data_dir / "agent").resolve()), str(cache_home)]
         self.codex_config = CodexConfig(
             env=env,
             config_overrides=(
                 f"mcp_servers.todo.url={json.dumps(config.app_url.rstrip('/') + '/mcp/')}",
                 'mcp_servers.todo.default_tools_approval_mode="approve"',
+                f"sandbox_workspace_write.writable_roots={json.dumps(roots)}",
+                'web_search="live"',
             ),
         )
         self.codex = AsyncCodex(self.codex_config)
@@ -84,16 +97,37 @@ class CodexAdapter:
         schema: dict,
         on_event: Callable[[dict], None],
         should_cancel: Callable[[], bool],
+        thread_id: str | None = None,
+        sandbox: Sandbox = Sandbox.read_only,
+        effort: str = "medium",
     ) -> TurnOutcome:
-        thread = await self._retrying(
-            lambda: self.codex.thread_start(
-                cwd=str(cwd),
-                sandbox=Sandbox.read_only,
-                approval_mode=ApprovalMode.deny_all,
-                developer_instructions=instructions,
-            )
+        options = dict(
+            cwd=str(cwd),
+            sandbox=sandbox,
+            approval_mode=ApprovalMode.deny_all,
+            developer_instructions=instructions,
         )
-        turn = await thread.turn(prompt, output_schema=schema, effort="medium")
+
+        async def open_thread():
+            if thread_id:
+                try:
+                    return await self.codex.thread_resume(thread_id, **options)
+                except TransportClosedError:
+                    raise
+                except Exception:
+                    thread = await self.codex.thread_start(**options)
+                    on_event(
+                        {
+                            "ts": utcnow().isoformat(),
+                            "method": "runner/threadRestarted",
+                            "payload": {"previous": thread_id},
+                        }
+                    )
+                    return thread
+            return await self.codex.thread_start(**options)
+
+        thread = await self._retrying(open_thread)
+        turn = await thread.turn(prompt, output_schema=schema, effort=effort, sandbox=sandbox)
         outcome = TurnOutcome(thread.id, "failed", error="事件流提前结束")
         final, last = "", ""
 

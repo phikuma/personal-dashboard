@@ -17,6 +17,13 @@ class AgentRun(Entity, Base):
         ),
         Index("ix_agent_runs_status_created_at", "status", "created_at"),
         Index(
+            "uq_agent_runs_task_occurrence",
+            "task_id",
+            "occurrence",
+            unique=True,
+            sqlite_where=text("occurrence IS NOT NULL"),
+        ),
+        Index(
             "uq_agent_runs_active_task",
             "task_id",
             unique=True,
@@ -27,6 +34,8 @@ class AgentRun(Entity, Base):
     kind: Mapped[str] = mapped_column(default="triage")
     status: Mapped[str] = mapped_column(default="queued")
     prompt: Mapped[str] = mapped_column(Text, default="")
+    message: Mapped[str | None] = mapped_column(Text)
+    occurrence: Mapped[str | None]
     result: Mapped[dict | None] = mapped_column(JSON)
     thread_id: Mapped[str | None]
     error: Mapped[str | None] = mapped_column(Text)

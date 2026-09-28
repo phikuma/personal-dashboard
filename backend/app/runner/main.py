@@ -5,6 +5,7 @@ import time
 from contextlib import suppress
 from zoneinfo import ZoneInfo
 
+from openai_codex import Sandbox
 from sqlalchemy import select, update
 from sqlalchemy.orm import sessionmaker
 
@@ -13,9 +14,18 @@ from app.core.db import make_engine
 from app.core.types import utcnow
 from app.models import AgentRun, Settings, Tag, Task, TaskList
 from app.runner.codex_adapter import CodexAdapter, TurnOutcome
-from app.runner.prompts import TRIAGE_INSTRUCTIONS, TRIAGE_SCHEMA, triage_prompt
-from app.runner.workspace import ensure_home
-from app.schemas.agent import TriageResult
+from app.runner.prompts import (
+    EXECUTE_INSTRUCTIONS,
+    EXECUTE_SCHEMA,
+    TRIAGE_INSTRUCTIONS,
+    TRIAGE_SCHEMA,
+    execute_prompt,
+    followup_prompt,
+    scheduled_prompt,
+    triage_prompt,
+)
+from app.runner.workspace import ensure_home, snapshot
+from app.schemas.agent import ExecuteResult, TriageResult
 from app.services import bark
 from app.services.agent import runtime
 
@@ -30,18 +40,22 @@ class Runner:
         self.active = {}
         self.login = None
         self.checked_at = 0
+        self.git_lock = asyncio.Lock()
 
     async def start(self):
         with self.factory() as db:
             for run in db.scalars(select(AgentRun).where(AgentRun.status == "running")):
                 run.status, run.error, run.finished_at = "failed", "runner 重启", utcnow()
-                db.get(Task, run.task_id).agent_state = None
+                db.get(Task, run.task_id).agent_state = (
+                    None if run.kind == "triage" else "awaiting_review"
+                )
             row = runtime(db)
             if row.login_state == "waiting_user":
                 row.login_state, row.login_error = "failed", "runner 重启"
                 row.login_url = row.login_code = None
             db.commit()
-        self.home = await asyncio.to_thread(ensure_home, self.config.data_dir)
+        async with self.git_lock:
+            self.home = await asyncio.to_thread(ensure_home, self.config.data_dir)
         await self.adapter.start()
         await self.check_auth()
 
@@ -158,7 +172,9 @@ class Runner:
                 changed = db.execute(
                     update(AgentRun)
                     .where(AgentRun.id == id, AgentRun.status == "queued")
-                    .values(status="running", started_at=utcnow(), finished_at=None)
+                    .values(
+                        status="running", started_at=utcnow(), finished_at=None, commit_after=None
+                    )
                 ).rowcount
                 db.commit()
                 if changed:
@@ -199,44 +215,102 @@ class Runner:
             run = db.get(AgentRun, id)
             task = db.get(Task, run.task_id)
             if task.deleted_at:
-                raise ValueError("Task is deleted")
+                raise ValueError("任务已删除")
             zone = db.get(Settings, 1).timezone
-            run.prompt = triage_prompt(
-                task,
+            context = dict(
                 now_local=utcnow().astimezone(ZoneInfo(zone)),
                 timezone=zone,
                 list_name=db.get(TaskList, task.list_id).name,
                 task_tags=[tag.name for tag in task.tags],
-                subtasks=[
-                    (child.title, child.status == "done")
-                    for child in db.scalars(
-                        select(Task)
-                        .where(Task.parent_id == task.id, Task.deleted_at.is_(None))
-                        .order_by(Task.sort_key, Task.id)
-                    )
-                ],
-                all_tags=list(db.scalars(select(Tag.name).order_by(Tag.sort_key))),
-                all_lists=list(
-                    db.scalars(
-                        select(TaskList.name)
-                        .where(TaskList.deleted_at.is_(None), TaskList.archived_at.is_(None))
-                        .order_by(TaskList.sort_key)
-                    )
-                ),
             )
+            subtasks = [
+                (child.title, child.status == "done")
+                for child in db.scalars(
+                    select(Task)
+                    .where(Task.parent_id == task.id, Task.deleted_at.is_(None))
+                    .order_by(Task.sort_key, Task.id)
+                )
+            ]
+            if run.kind == "triage":
+                run.prompt = triage_prompt(
+                    task,
+                    **context,
+                    subtasks=subtasks,
+                    all_tags=list(db.scalars(select(Tag.name).order_by(Tag.sort_key))),
+                    all_lists=list(
+                        db.scalars(
+                            select(TaskList.name)
+                            .where(TaskList.deleted_at.is_(None), TaskList.archived_at.is_(None))
+                            .order_by(TaskList.sort_key)
+                        )
+                    ),
+                )
+            elif run.kind == "execute":
+                triage = db.scalar(
+                    select(AgentRun)
+                    .where(
+                        AgentRun.task_id == task.id,
+                        AgentRun.kind == "triage",
+                        AgentRun.status == "succeeded",
+                    )
+                    .order_by(AgentRun.finished_at.desc(), AgentRun.id.desc())
+                    .limit(1)
+                )
+                run.prompt = execute_prompt(
+                    task,
+                    **context,
+                    subtasks=subtasks,
+                    message=run.message,
+                    triage=triage.result if triage else None,
+                )
+            elif run.kind == "followup":
+                run.prompt = followup_prompt(run.message)
+            else:
+                run.prompt = scheduled_prompt(task, **context, occurrence=run.occurrence)
             db.commit()
-            return task.id, run.prompt
+            thread_id = task.codex_thread_id if run.kind in ("execute", "followup") else None
+            return task.id, run.prompt, run.kind, thread_id
 
     def cancelled(self, id):
         with self.factory() as db:
             run = db.get(AgentRun, id)
             return run is None or run.cancel_requested
 
-    async def execute(self, id):
+    async def save_snapshot(self, id, phase):
+        cancelled = False
         try:
-            task_id, prompt = self.prepare(id)
+            async with self.git_lock:
+                with self.factory() as db:
+                    run = db.get(AgentRun, id)
+                    if phase == "before" and run.commit_before:
+                        return
+                work = asyncio.create_task(
+                    asyncio.to_thread(snapshot, self.home, f"run {id}: {phase}")
+                )
+                try:
+                    commit = await asyncio.shield(work)
+                except asyncio.CancelledError:
+                    # A worker thread cannot be cancelled; retain the lock until git exits.
+                    cancelled = True
+                    commit = await work
+                with self.factory() as db:
+                    setattr(db.get(AgentRun, id), f"commit_{phase}", commit)
+                    db.commit()
+        except Exception:
+            logger.exception("Agent run %s %s snapshot failed", id, phase)
+        if cancelled:
+            raise asyncio.CancelledError
+
+    async def execute(self, id):
+        with self.factory() as db:
+            writable = db.get(AgentRun, id).kind != "triage"
+        interrupted = False
+        try:
+            task_id, prompt, kind, thread_id = self.prepare(id)
             cwd = self.home / "tasks" / task_id
             cwd.mkdir(parents=True, exist_ok=True)
+            if writable:
+                await self.save_snapshot(id, "before")
             path = self.config.data_dir / "runs" / f"{id}.jsonl"
             with path.open("a", encoding="utf-8") as file:
 
@@ -247,41 +321,62 @@ class Runner:
                     file.write(json.dumps(data, ensure_ascii=False) + "\n")
                     file.flush()
 
-                try:
-                    outcome = await asyncio.wait_for(
-                        self.adapter.run_turn(
-                            cwd=cwd,
-                            instructions=TRIAGE_INSTRUCTIONS,
-                            prompt=prompt,
-                            schema=TRIAGE_SCHEMA,
-                            on_event=event,
-                            should_cancel=lambda: self.cancelled(id),
-                        ),
-                        self.config.agent_turn_timeout,
-                    )
-                except TimeoutError:
-                    outcome = TurnOutcome(None, "failed", error="超时")
-            await self.finish(id, outcome)
+                outcome = await asyncio.wait_for(
+                    self.adapter.run_turn(
+                        cwd=cwd,
+                        instructions=EXECUTE_INSTRUCTIONS if writable else TRIAGE_INSTRUCTIONS,
+                        prompt=prompt,
+                        schema=EXECUTE_SCHEMA if writable else TRIAGE_SCHEMA,
+                        on_event=event,
+                        should_cancel=lambda: self.cancelled(id),
+                        thread_id=thread_id,
+                        sandbox=Sandbox.workspace_write if writable else Sandbox.read_only,
+                        effort="high" if writable else "medium",
+                    ),
+                    self.config.agent_execute_timeout
+                    if writable
+                    else self.config.agent_turn_timeout,
+                )
+        except TimeoutError:
+            outcome = TurnOutcome(None, "failed", error="超时")
         except asyncio.CancelledError:
-            await self.finish(id, TurnOutcome(None, "interrupted"))
-            raise
+            interrupted = True
+            outcome = TurnOutcome(None, "interrupted")
         except Exception as exc:
             logger.exception("Agent run %s failed", id)
-            await self.finish(id, TurnOutcome(None, "failed", error=str(exc)))
+            outcome = TurnOutcome(None, "failed", error=str(exc))
+        if writable:
+            after = asyncio.create_task(self.save_snapshot(id, "after"))
+            try:
+                await asyncio.shield(after)
+            except asyncio.CancelledError:
+                interrupted = True
+                outcome.status = "interrupted"
+                await after
+        await self.finish(id, outcome)
+        if interrupted:
+            raise asyncio.CancelledError
+
+    def after_scheduled(self, db, task, run):
+        """Advance the repeat series when scheduling is implemented."""
 
     async def finish(self, id, outcome):
         result = None
-        if outcome.status == "completed":
-            try:
-                result = TriageResult.model_validate_json(outcome.final_text)
-            except ValueError:
-                outcome.status, outcome.error = "failed", "输出格式不符合要求"
         with self.factory() as db:
             run = db.get(AgentRun, id)
             if run is None or run.status != "running":
                 return
+            kind = run.kind
+            if outcome.status == "completed":
+                try:
+                    schema = TriageResult if kind == "triage" else ExecuteResult
+                    result = schema.model_validate_json(outcome.final_text)
+                except ValueError:
+                    outcome.status, outcome.error = "failed", "输出格式不符合要求"
             task = db.get(Task, run.task_id)
             run.thread_id = outcome.thread_id or run.thread_id
+            if outcome.thread_id:
+                task.codex_thread_id = outcome.thread_id
             run.finished_at = utcnow()
             if run.cancel_requested or outcome.status == "interrupted":
                 run.status, task.agent_state = "cancelled", None
@@ -293,17 +388,30 @@ class Runner:
                     result.model_dump(mode="json"),
                     None,
                 )
-                task.codex_thread_id = outcome.thread_id
                 task.agent_state = "awaiting_decision"
             else:
-                run.status, run.error = "failed", outcome.error or "分析失败"
+                run.status, run.error = (
+                    "failed",
+                    outcome.error or ("分析失败" if kind == "triage" else "执行失败"),
+                )
                 task.agent_state = None
-            status, title, task_id = run.status, task.title, task.id
+            if kind in ("execute", "followup"):
+                task.agent_state = (
+                    "executing" if run.status == "waiting_auth" else "awaiting_review"
+                )
+            elif kind == "scheduled":
+                task.agent_state = None
+                if run.status != "waiting_auth":
+                    self.after_scheduled(db, task, run)
+            status, title, task_id, error = run.status, task.title, task.id, run.error
             db.commit()
         if status == "waiting_auth":
             await self.set_auth("waiting_auth")
         elif status == "succeeded":
-            await self.notify(f"分析完成：{title}", result.summary, f"/tasks/{task_id}")
+            label = "分析完成" if kind == "triage" else "执行完成"
+            await self.notify(f"{label}：{title}", result.summary, f"/tasks/{task_id}")
+        elif status == "failed" and kind != "triage":
+            await self.notify(f"执行失败：{title}", error, f"/tasks/{task_id}")
 
     async def run(self):
         try:

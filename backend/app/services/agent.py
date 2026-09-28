@@ -29,18 +29,21 @@ def serialize(db, run):
     )
 
 
-def enqueue(db, task_id):
+def enqueue(db, task_id, kind="triage", message=None):
     task = get(db, Task, task_id, active=False)
     if task.deleted_at:
-        raise HTTPException(400, "Task is deleted")
-    run = AgentRun(task_id=task.id)
+        raise HTTPException(400, "任务已删除")
+    if kind != "triage" and task.status != "open":
+        raise HTTPException(400, "只能执行未完成的任务")
+    run = AgentRun(task_id=task.id, kind=kind, message=(message or "").strip() or None)
     db.add(run)
-    task.assignee, task.agent_state = "agent", "triaging"
+    task.assignee = "agent"
+    task.agent_state = "triaging" if kind == "triage" else "executing"
     try:
         db.commit()
     except IntegrityError as exc:
         db.rollback()
-        raise HTTPException(409, "Task already has an active run") from exc
+        raise HTTPException(409, "任务已有正在进行的运行") from exc
     return serialize(db, run)
 
 
@@ -54,13 +57,31 @@ def cancel(db, id):
     ).rowcount
     if changed:
         run = db.get(AgentRun, id)
-        get(db, Task, run.task_id, active=False).agent_state = None
+        state = None
+        if run.kind != "triage":
+            previous = db.scalar(
+                select(AgentRun)
+                .where(
+                    AgentRun.task_id == run.task_id,
+                    AgentRun.id != id,
+                    AgentRun.status.in_(FINAL),
+                    AgentRun.finished_at.is_not(None),
+                )
+                .order_by(AgentRun.finished_at.desc(), AgentRun.id.desc())
+                .limit(1)
+            )
+            if previous:
+                if previous.kind == "triage" and previous.status == "succeeded":
+                    state = "awaiting_decision"
+                elif previous.kind in ("execute", "followup", "scheduled"):
+                    state = "awaiting_review"
+        get(db, Task, run.task_id, active=False).agent_state = state
     elif not db.execute(
         update(AgentRun)
         .where(AgentRun.id == id, AgentRun.status == "running")
         .values(cancel_requested=True)
     ).rowcount:
-        raise HTTPException(409, "Run cannot be cancelled")
+        raise HTTPException(409, "此运行无法取消")
     db.commit()
     return serialize(db, get(db, AgentRun, id))
 

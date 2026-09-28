@@ -16,6 +16,7 @@ class Config(BaseSettings):
     agent_concurrency: int = Field(1, ge=1)
     app_url: str = "http://127.0.0.1:8000"
     agent_turn_timeout: int = Field(900, ge=1)
+    agent_execute_timeout: int = Field(3600, ge=1)
 
     @property
     def db_url(self) -> str:

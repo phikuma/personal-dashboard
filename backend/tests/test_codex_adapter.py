@@ -1,4 +1,5 @@
 import asyncio
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -60,6 +61,12 @@ class FakeCodex:
     async def login_chatgpt_device_code(self):
         return "login-handle"
 
+    async def thread_resume(self, thread_id, **kwargs):
+        self.resumed = thread_id
+        if getattr(self, "resume_error", None):
+            raise self.resume_error
+        return await self.thread_start(**kwargs)
+
     async def thread_start(self, **kwargs):
         self.thread_args = kwargs
 
@@ -80,7 +87,25 @@ def test_adapter_configuration_and_lifecycle(config, monkeypatch):
     assert sdk.config.config_overrides == (
         'mcp_servers.todo.url="http://127.0.0.1:8000/mcp/"',
         'mcp_servers.todo.default_tools_approval_mode="approve"',
+        "sandbox_workspace_write.writable_roots="
+        + json.dumps(
+            [
+                str((config.data_dir / "agent").resolve()),
+                str((config.data_dir / "agent-env").resolve()),
+            ]
+        ),
+        'web_search="live"',
     )
+
+    for key, folder in (
+        ("UV_CACHE_DIR", "uv-cache"),
+        ("UV_TOOL_DIR", "uv-tools"),
+        ("UV_PYTHON_INSTALL_DIR", "uv-python"),
+        ("npm_config_cache", "npm-cache"),
+        ("PIP_CACHE_DIR", "pip-cache"),
+        ("XDG_CACHE_HOME", "cache"),
+    ):
+        assert sdk.config.env[key] == str((config.data_dir / "agent-env" / folder).resolve())
 
     async def scenario():
         await adapter.start()
@@ -136,7 +161,10 @@ def test_adapter_events(config, monkeypatch, status, error, expected):
         "approval_mode": module.ApprovalMode.deny_all,
         "developer_instructions": "instructions",
     }
-    assert sdk.turn_args == ("prompt", {"output_schema": {}, "effort": "medium"})
+    assert sdk.turn_args == (
+        "prompt",
+        {"output_schema": {}, "effort": "medium", "sandbox": module.Sandbox.read_only},
+    )
 
 
 @pytest.mark.parametrize("timeout", [False, True])
@@ -188,3 +216,74 @@ def test_restarts_app_server_after_transport_closed(monkeypatch, tmp_path):
     adapter = codex_adapter.CodexAdapter(Config(data_dir=tmp_path))
     assert asyncio.run(adapter.account()) == ("waiting_auth", None)
     assert len(instances) == 2
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_resume_and_fallback(config, monkeypatch, fail):
+    monkeypatch.setattr(module, "AsyncCodex", FakeCodex)
+    adapter = module.CodexAdapter(config)
+    sdk = adapter.codex
+    if fail:
+        sdk.resume_error = RuntimeError("expired thread")
+    events = []
+    outcome = asyncio.run(
+        adapter.run_turn(
+            config.data_dir,
+            "execute instructions",
+            "feedback",
+            {},
+            events.append,
+            lambda: False,
+            thread_id="previous",
+            sandbox=module.Sandbox.workspace_write,
+            effort="high",
+        )
+    )
+    assert sdk.resumed == "previous" and outcome.thread_id == "thread-123"
+    assert sdk.thread_args == {
+        "cwd": str(config.data_dir),
+        "sandbox": module.Sandbox.workspace_write,
+        "approval_mode": module.ApprovalMode.deny_all,
+        "developer_instructions": "execute instructions",
+    }
+    assert sdk.turn_args == (
+        "feedback",
+        {
+            "output_schema": {},
+            "effort": "high",
+            "sandbox": module.Sandbox.workspace_write,
+        },
+    )
+    assert len(events) == int(fail)
+    if fail:
+        assert set(events[0]) == {"ts", "method", "payload"}
+        assert events[0]["method"] == "runner/threadRestarted"
+        assert events[0]["payload"] == {"previous": "previous"}
+
+
+def test_resume_transport_error_retries_without_fallback(config, monkeypatch):
+    instances = []
+
+    class ReconnectingCodex(FakeCodex):
+        def __init__(self, config):
+            super().__init__(config)
+            instances.append(self)
+            if len(instances) == 1:
+                self.resume_error = module.TransportClosedError("closed")
+
+    monkeypatch.setattr(module, "AsyncCodex", ReconnectingCodex)
+    adapter = module.CodexAdapter(config)
+    events = []
+    asyncio.run(
+        adapter.run_turn(
+            config.data_dir,
+            "",
+            "",
+            {},
+            events.append,
+            lambda: False,
+            thread_id="previous",
+        )
+    )
+    assert len(instances) == 2 and instances[0].closed
+    assert instances[1].resumed == "previous" and not events
