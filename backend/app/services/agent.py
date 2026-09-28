@@ -6,8 +6,9 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.exc import IntegrityError
 
 from app.core.types import utcnow
-from app.models import AgentRun, AgentRuntime, Task
+from app.models import AgentRun, AgentRuntime, Settings, Task, TaskList
 from app.schemas.agent import AgentRunOut, AgentStatus
+from app.services.reminders import anchor
 from app.services.tasks import get
 
 FINAL = ("succeeded", "failed", "cancelled")
@@ -58,7 +59,8 @@ def cancel(db, id):
     if changed:
         run = db.get(AgentRun, id)
         state = None
-        if run.kind != "triage":
+        # A skipped scheduled occurrence just clears the state; the series stays where it is.
+        if run.kind not in ("triage", "scheduled"):
             previous = db.scalar(
                 select(AgentRun)
                 .where(
@@ -84,6 +86,48 @@ def cancel(db, id):
         raise HTTPException(409, "此运行无法取消")
     db.commit()
     return serialize(db, get(db, AgentRun, id))
+
+
+def enqueue_scheduled(db, now=None):
+    """Queue one `scheduled` run per due occurrence of a repeating task assigned to the agent.
+
+    Returns the ids of the tasks that got a run. The (task, occurrence) unique index and the
+    one-active-run index keep this idempotent when ticks overlap.
+    """
+    now = now or utcnow()
+    timezone = db.get(Settings, 1).timezone
+    rows = db.scalars(
+        select(Task)
+        .join(TaskList)
+        .where(
+            Task.assignee == "agent",
+            Task.repeat_rule.is_not(None),
+            Task.status == "open",
+            Task.deleted_at.is_(None),
+            TaskList.deleted_at.is_(None),
+            TaskList.archived_at.is_(None),
+        )
+    )
+    queued = []
+    for task in list(rows):
+        at = anchor(task, timezone)
+        if at is None or at > now:
+            continue
+        key = (task.start_date or task.due_date).isoformat() if task.is_all_day else at.isoformat()
+        exists = db.scalar(
+            select(AgentRun.id).where(AgentRun.task_id == task.id, AgentRun.occurrence == key)
+        )
+        if exists:
+            continue
+        db.add(AgentRun(task_id=task.id, kind="scheduled", occurrence=key))
+        task.agent_state = "executing"
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            continue
+        queued.append(task.id)
+    return queued
 
 
 def status(db):

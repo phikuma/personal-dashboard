@@ -96,7 +96,11 @@ def test_tick_failure_continues_and_retries(api, factory, config, monkeypatch):
 def test_scheduler_configuration(factory, config):
     scheduler = start_scheduler(factory, config)
     try:
-        assert len(scheduler.get_jobs()) == 2
+        assert {job.func.__name__ for job in scheduler.get_jobs()} == {
+            "reminder_tick",
+            "agent_schedule_tick",
+            "purge_trash",
+        }
         assert all(job.max_instances == 1 for job in scheduler.get_jobs())
     finally:
         scheduler.shutdown()

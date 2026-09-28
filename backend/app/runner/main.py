@@ -26,7 +26,7 @@ from app.runner.prompts import (
 )
 from app.runner.workspace import ensure_home, snapshot
 from app.schemas.agent import ExecuteResult, TriageResult
-from app.services import bark
+from app.services import bark, recurrence
 from app.services.agent import runtime
 
 logger = logging.getLogger(__name__)
@@ -358,7 +358,10 @@ class Runner:
             raise asyncio.CancelledError
 
     def after_scheduled(self, db, task, run):
-        """Advance the repeat series when scheduling is implemented."""
+        """Finish this occurrence and move the series on, whatever the outcome (§9.2)."""
+        now = utcnow()
+        if not recurrence.complete(db, task, now):
+            task.status, task.completed_at = "done", now
 
     async def finish(self, id, outcome):
         result = None
