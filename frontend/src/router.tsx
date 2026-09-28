@@ -2,6 +2,7 @@ import { Navigate, createBrowserRouter } from "react-router"
 
 import { AppLayout } from "@/components/layout/app-layout"
 import { CalendarPage } from "@/pages/calendar-page"
+import { DrivePage } from "@/pages/drive-page"
 import { FocusPage } from "@/pages/focus-page"
 import { SettingsPage } from "@/pages/settings-page"
 import {
@@ -30,6 +31,8 @@ export const router = createBrowserRouter([
       { path: "completed", element: <CompletedPage /> },
       { path: "trash", element: <TrashPage /> },
       { path: "calendar", element: <CalendarPage /> },
+      { path: "files", element: <Navigate to="/files/drive" replace /> },
+      { path: "files/:root/*", element: <DrivePage /> },
       { path: "focus", element: <FocusPage /> },
       { path: "agent", element: <AgentPage /> },
       { path: "tasks/:taskId", element: <TaskRedirect /> },

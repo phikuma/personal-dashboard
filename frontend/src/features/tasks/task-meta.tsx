@@ -1,4 +1,4 @@
-import { BotIcon, ListChecksIcon, RepeatIcon, TextIcon } from "lucide-react"
+import { BotIcon, ListChecksIcon, PaperclipIcon, RepeatIcon, TextIcon } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 import { DueLabel } from "@/components/task/due-label"
@@ -25,6 +25,7 @@ export function TaskMeta({ task, listName, className, compact }: Props) {
       )}
       {task.content && <TextIcon className="size-3.5" />}
       {task.repeat_rule && <RepeatIcon className="size-3.5" />}
+      {task.attachment_count > 0 && <PaperclipIcon className="size-3.5" />}
       {task.subtask_total > 0 && (
         <span className="flex items-center gap-0.5">
           <ListChecksIcon className="size-3.5" />

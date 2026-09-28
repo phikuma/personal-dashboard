@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react"
 import { toast } from "sonner"
-import { ChevronRightIcon, FileTextIcon } from "lucide-react"
+import { useNavigate } from "react-router"
+import { ChevronRightIcon } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 import { Markdown } from "@/components/markdown"
@@ -11,6 +12,9 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Textarea } from "@/components/ui/textarea"
 import { KIND_LABELS, executeResult, useFollowup, useRunDiff, type AgentRun, type ExecuteResult } from "@/features/agent/api"
 import { DiffView } from "@/features/agent/diff-view"
+import { IMPORT_DIR, driveUrl, parentOf, useDriveMutations } from "@/features/drive/api"
+import { FilePreview } from "@/features/drive/file-preview"
+import { FileIcon } from "@/features/drive/file-icon"
 import { useCreateTask, useTasks, useUpdateTask } from "@/features/tasks/api"
 import type { Task } from "@/lib/api/types"
 
@@ -126,6 +130,61 @@ function NextSteps({ task, steps, disabled }: { task: Task; steps: string[]; dis
   )
 }
 
+/** Agent output paths are relative to its home; tolerate absolute ones too. */
+const homePath = (path: string) => (path.startsWith("/") ? (path.split("/agent/").pop() ?? path) : path)
+
+function ProducedFiles({ paths }: { paths: string[] }) {
+  const navigate = useNavigate()
+  const { importFromAgent } = useDriveMutations()
+  const [preview, setPreview] = useState<number | null>(null)
+  const files = paths.map((p) => {
+    const path = homePath(p)
+    return { root: "agent" as const, path, name: path.split("/").pop() ?? path, mime: null, size: null }
+  })
+  return (
+    <>
+      <ul className="grid grid-cols-1 gap-0.5">
+        {files.map((file, i) => {
+          return (
+            <li key={file.path} className="group flex items-center gap-1.5 text-xs">
+              <FileIcon name={file.name} className="size-3.5 shrink-0 text-muted-foreground" />
+              <button
+                type="button"
+                onClick={() => setPreview(i)}
+                title={file.path}
+                className="min-w-0 flex-1 truncate text-left font-mono hover:underline"
+              >
+                {file.path}
+              </button>
+              <Button
+                variant="ghost"
+                size="xs"
+                className="shrink-0"
+                disabled={importFromAgent.isPending}
+                onClick={() =>
+                  importFromAgent.mutate(
+                    { path: file.path, to: IMPORT_DIR },
+                    {
+                      onSuccess: (entry) =>
+                        toast.success(`已收进云盘「${entry.path}」`, {
+                          action: { label: "打开", onClick: () => navigate(driveUrl("drive", parentOf(entry.path))) },
+                        }),
+                      onError: (err) => toast.error(err.message),
+                    },
+                  )
+                }
+              >
+                收进云盘
+              </Button>
+            </li>
+          )
+        })}
+      </ul>
+      <FilePreview files={files} index={preview} onIndexChange={setPreview} />
+    </>
+  )
+}
+
 function Changes({ run }: { run: AgentRun }) {
   const [open, setOpen] = useState(false)
   const { data: diff, isLoading, error } = useRunDiff(run, open)
@@ -193,14 +252,7 @@ export function ExecutionCard({ task, run, reviewing }: Props) {
           </div>
           {result.files.length > 0 && (
             <Section label="产出文件">
-              <ul className="grid grid-cols-1 gap-0.5">
-                {result.files.map((path) => (
-                  <li key={path} className="flex items-center gap-1.5 font-mono text-xs">
-                    <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span className="min-w-0 truncate">{path}</span>
-                  </li>
-                ))}
-              </ul>
+              <ProducedFiles paths={result.files} />
             </Section>
           )}
           {result.questions.length > 0 && (

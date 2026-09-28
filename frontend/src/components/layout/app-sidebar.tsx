@@ -8,6 +8,7 @@ import {
   ChevronRightIcon,
   FolderIcon,
   FolderPlusIcon,
+  HardDriveIcon,
   HashIcon,
   InboxIcon,
   ListIcon,
@@ -58,14 +59,18 @@ import { TagDialog } from "@/features/tags/tag-dialog"
 import { TagMenu } from "@/features/tags/tag-menu"
 import type { TaskList } from "@/lib/api/types"
 
-type NavItem = { to: string; label: string; icon: LucideIcon; count?: number }
+type NavItem = { to: string; label: string; icon: LucideIcon; count?: number; prefix?: string }
 
 function NavItemLink({ item, color }: { item: NavItem; color?: string | null }) {
   const { pathname } = useLocation()
   const { isMobile, setOpenMobile } = useSidebar()
   const Icon = item.icon
   return (
-    <SidebarMenuButton asChild isActive={pathname === item.to} tooltip={item.label}>
+    <SidebarMenuButton
+      asChild
+      isActive={pathname === item.to || (!!item.prefix && pathname.startsWith(item.prefix))}
+      tooltip={item.label}
+    >
       <NavLink to={item.to} onClick={() => isMobile && setOpenMobile(false)}>
         <Icon style={color ? { color } : undefined} />
         <span className="truncate">{item.label}</span>
@@ -121,6 +126,9 @@ export function AppSidebar() {
               ))}
               <SidebarMenuItem>
                 <NavItemLink item={{ to: "/calendar", label: "日历", icon: CalendarIcon }} />
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <NavItemLink item={{ to: "/files/drive", label: "云盘", icon: HardDriveIcon, prefix: "/files/" }} />
               </SidebarMenuItem>
               <SidebarMenuItem>
                 <NavItemLink item={{ to: "/agent", label: "Agent", icon: BotIcon }} />

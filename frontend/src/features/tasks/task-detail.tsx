@@ -29,6 +29,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Skeleton } from "@/components/ui/skeleton"
 import { AgentDispatchButton, AgentPanel } from "@/features/agent/agent-panel"
+import { Attachments } from "@/features/drive/attachments"
 import { useFocusActions, useFocusStats } from "@/features/focus/api"
 import { formatDuration } from "@/features/focus/use-focus-clock"
 import { useLists } from "@/features/lists/api"
@@ -236,6 +237,7 @@ function DetailBody({ task }: { task: Task }) {
         />
         <AgentPanel task={task} />
         <Subtasks parent={task} disabled={trashed} />
+        <Attachments task={task} disabled={trashed} />
         <TagPicker value={task.tag_ids} onChange={(tag_ids) => update({ tag_ids })} disabled={trashed} />
       </div>
 
