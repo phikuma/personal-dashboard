@@ -26,6 +26,9 @@ git clone git@github.com:<you>/<repo>.git /srv/pd
 ## 2. 安装工具
 
 ```sh
+# git、Codex 沙箱用的 bubblewrap、备份用的 restic
+sudo apt install -y git bubblewrap restic
+
 # node（系统级，用 root 或 sudo）
 curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash -
 sudo apt install -y nodejs
@@ -34,6 +37,22 @@ sudo apt install -y nodejs
 sudo -iu pd
 curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
+
+确认 Codex 沙箱能用（agent 执行任务时靠它限制写权限）：
+
+```sh
+bwrap --unshare-user --ro-bind / / true && echo ok
+```
+
+输出 `ok` 就行。报 `Operation not permitted` 的话：
+
+- OpenVZ/LXC 类的 VPS 不支持，需要换 KVM 的。
+- Ubuntu 23.10 及以后默认用 AppArmor 限制非特权 user namespace，可以关掉这个限制（会放宽整台机器的一项加固，单用户自用的机器可以接受）：
+
+  ```sh
+  echo 'kernel.apparmor_restrict_unprivileged_userns=0' | sudo tee /etc/sysctl.d/60-userns.conf
+  sudo sysctl --system
+  ```
 
 ## 3. 配置和 systemd 服务
 
@@ -107,9 +126,15 @@ agent 由 `pd-runner` 服务驱动，它自带 Codex 程序，不需要另外安
 
 **定时 agent**：重复任务在详情菜单里选「交给 Agent 定时执行」（或者快速添加时带上 `@agent`），到期时 app 的调度器会自动排一次运行，跑完推进到下一次并用 Bark 推送结果。
 
-## 8. 备份（litestream → R2）
+## 8. 备份（→ R2）
 
-1. 在 Cloudflare R2 建一个 bucket（比如 `pd-backup`），再建一个对这个 bucket 有读写权限的 API token，记下 Access Key ID 和 Secret。
+数据库用 litestream 实时复制，云盘和 agent 的家用 restic 每天备份一次，都放在同一个 R2 bucket 里。
+
+先在 Cloudflare R2 建一个 bucket（比如 `pd-backup`），再建一个对这个 bucket 有读写权限的 API token，记下 Access Key ID 和 Secret。
+
+### 数据库（litestream）
+
+1. 准备好上面的 bucket 和 token。
 2. 从 [litestream releases](https://github.com/benbjohnson/litestream/releases) 下载 `.deb` 安装。
 3. 配置：
 
@@ -129,6 +154,25 @@ agent 由 `pd-runner` 服务驱动，它自带 Codex 程序，不需要另外安
    litestream 以 root 运行，需要能读写 `/srv/pd/data/`。
 
 **恢复**：先 `sudo systemctl stop pd-app`，把现有的 `app.db*` 移走，然后执行 `sudo litestream restore /srv/pd/data/app.db`，把文件属主改回 `pd`，再启动服务。
+
+### 云盘和 agent 的家（restic）
+
+```sh
+sudo cp /srv/pd/deploy/backup/restic.env.example /etc/pd/restic.env
+sudo chown root:pd /etc/pd/restic.env && sudo chmod 640 /etc/pd/restic.env
+sudo nano /etc/pd/restic.env        # 填仓库地址、密码和 R2 的 key
+
+sudo cp /srv/pd/deploy/systemd/pd-backup.service /srv/pd/deploy/systemd/pd-backup.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl start pd-backup      # 先手动跑一次，第一次会初始化仓库
+journalctl -u pd-backup -n 20
+sudo systemctl enable --now pd-backup.timer
+```
+
+- 每天凌晨 4 点（服务器时区）左右备份 `data/drive/` 和 `data/agent/`，保留 7 天、4 周、6 个月的快照。
+- **`RESTIC_PASSWORD` 另外存一份**，丢了备份就打不开了。
+- 查看快照：`sudo -u pd bash -c 'set -a; . /etc/pd/restic.env; restic snapshots'`。
+- 恢复到临时目录再挑着拷回去：同样加载环境变量后执行 `restic restore latest --target /tmp/restore`。
 
 ## 日常发布
 

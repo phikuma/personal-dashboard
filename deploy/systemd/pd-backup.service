@@ -1,0 +1,14 @@
+[Unit]
+Description=Personal Dashboard backup of drive and agent home (restic → R2)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=pd
+Group=pd
+EnvironmentFile=/etc/pd/restic.env
+EnvironmentFile=-/etc/pd/app.env
+ExecStart=/srv/pd/deploy/backup/backup.sh
+Nice=10
+IOSchedulingClass=idle
