@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
+import { toast } from "sonner"
 
 import { api, unwrap } from "@/lib/api/client"
+import { formatDue, taskDue } from "@/lib/dates"
 import type { Task, TaskCreate, TaskMove, TaskUpdate } from "@/lib/api/types"
 
 export type SmartView = "inbox" | "today" | "tomorrow" | "next7" | "completed" | "trash" | "agent"
@@ -45,6 +47,15 @@ export function useTask(id: string | null) {
   })
 }
 
+/** Past occurrences of a repeating task, newest first. */
+export function useCompletions(id: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["task", id, "completions"],
+    queryFn: () => unwrap(api.GET("/api/v1/tasks/{id}/completions", { params: { path: { id } } })),
+    enabled,
+  })
+}
+
 /** Everything a task mutation can affect: task lists, details, sidebar counts. */
 export function invalidateTaskData(qc: QueryClient) {
   return Promise.all([
@@ -52,6 +63,7 @@ export function invalidateTaskData(qc: QueryClient) {
     qc.invalidateQueries({ queryKey: ["task"] }),
     qc.invalidateQueries({ queryKey: ["views", "counts"] }),
     qc.invalidateQueries({ queryKey: ["lists"] }),
+    qc.invalidateQueries({ queryKey: ["calendar"] }),
   ])
 }
 
@@ -84,8 +96,15 @@ export function useUpdateTask() {
       unwrap(api.PATCH("/api/v1/tasks/{id}", { params: { path: { id } }, body })),
     onMutate: async ({ id, body }) => {
       await qc.cancelQueries({ queryKey: taskKeys.all })
-      const rollback = patchCachedTask(qc, id, (t) => ({ ...t, ...(body as Partial<Task>) }))
+      // Completing a repeating task moves it to the next occurrence server-side; don't flash it done.
+      const rollback = patchCachedTask(qc, id, (t) =>
+        body.status === "done" && t.repeat_rule ? t : { ...t, ...(body as Partial<Task>) },
+      )
       return { rollback }
+    },
+    onSuccess: (task, { body }) => {
+      const due = taskDue(task)
+      if (body.status === "done" && task.status === "open" && due) toast.success(`已完成本次，下次：${formatDue(due)}`)
     },
     onError: (_err, _vars, ctx) => ctx?.rollback(),
     onSettled: () => invalidateTaskData(qc),

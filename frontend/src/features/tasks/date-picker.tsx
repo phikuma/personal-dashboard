@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
 import { addDays, format, nextMonday } from "date-fns"
 import { zhCN } from "react-day-picker/locale"
-import { BellIcon, CalendarIcon } from "lucide-react"
+import { BellIcon, CalendarIcon, RepeatIcon } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 import { formatDue, isOverdue, taskDue, toDateString } from "@/lib/dates"
@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Switch } from "@/components/ui/switch"
+import { RepeatPicker, type RepeatDraft } from "@/features/tasks/repeat-picker"
 import type { Task, TaskUpdate } from "@/lib/api/types"
 
 const TIMED_REMINDERS = [
@@ -31,7 +32,7 @@ const ALL_DAY_REMINDERS = [
 
 const localTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone
 
-type Draft = { date: Date | undefined; time: string | null; reminders: number[] }
+type Draft = { date: Date | undefined; time: string | null; reminders: number[]; repeat: RepeatDraft }
 
 function draftFrom(task: Task): Draft {
   const due = taskDue(task)
@@ -39,14 +40,24 @@ function draftFrom(task: Task): Draft {
     date: due?.date,
     time: due && !due.allDay ? format(due.date, "HH:mm") : null,
     reminders: task.reminders.flatMap((r) => (r.offset_minutes != null ? [r.offset_minutes] : [])),
+    repeat: { rule: task.repeat_rule, from: task.repeat_from },
   }
 }
 
 /** Turn the draft into a PATCH body; always sends both date kinds so the server can clear the other. */
 function toPatch(draft: Draft): TaskUpdate {
   const reminders = draft.reminders.map((offset_minutes) => ({ offset_minutes }))
+  const repeat = { repeat_rule: draft.repeat.rule, repeat_from: draft.repeat.from }
   if (!draft.date) {
-    return { is_all_day: false, start_date: null, due_date: null, start_at: null, due_at: null, reminders: [] }
+    return {
+      is_all_day: false,
+      start_date: null,
+      due_date: null,
+      start_at: null,
+      due_at: null,
+      reminders: [],
+      repeat_rule: null,
+    }
   }
   if (draft.time) {
     const [h, m] = draft.time.split(":").map(Number)
@@ -60,6 +71,7 @@ function toPatch(draft: Draft): TaskUpdate {
       due_at: at.toISOString(),
       timezone: localTimezone,
       reminders,
+      ...repeat,
     }
   }
   return {
@@ -69,6 +81,7 @@ function toPatch(draft: Draft): TaskUpdate {
     start_at: null,
     due_at: null,
     reminders,
+    ...repeat,
   }
 }
 
@@ -111,6 +124,7 @@ export function DatePicker({ task, onChange, disabled }: Props) {
           <CalendarIcon />
           {due ? formatDue(due) : "日期"}
           {task.reminders.length > 0 && <BellIcon className="size-3" />}
+          {task.repeat_rule && <RepeatIcon className="size-3" />}
         </Button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-auto p-0">
@@ -154,6 +168,13 @@ export function DatePicker({ task, onChange, disabled }: Props) {
               />
             </div>
           </div>
+          {draft.date && (
+            <RepeatPicker
+              date={draft.date}
+              value={draft.repeat}
+              onChange={(repeat) => setDraft((d) => ({ ...d, repeat }))}
+            />
+          )}
           <div className="grid gap-2">
             <span className="text-sm">提醒</span>
             {options.map((o) => (
@@ -175,7 +196,7 @@ export function DatePicker({ task, onChange, disabled }: Props) {
           </div>
         </div>
         <div className="flex justify-between gap-2 border-t p-2">
-          <Button variant="ghost" size="sm" onClick={() => apply({ date: undefined, time: null, reminders: [] })}>
+          <Button variant="ghost" size="sm" onClick={() => apply({ date: undefined, time: null, reminders: [], repeat: { rule: null, from: "due" } })}>
             清除
           </Button>
           <Button size="sm" disabled={!draft.date} onClick={() => apply(draft)}>

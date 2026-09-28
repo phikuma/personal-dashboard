@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react"
 import { parseISO } from "date-fns"
-import { CheckIcon, FlagIcon } from "lucide-react"
+import { CheckIcon, FlagIcon, PlayIcon } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 import { dayLabel } from "@/lib/dates"
@@ -44,9 +44,16 @@ function ApplyButton({ applied, onClick, disabled }: { applied: boolean; onClick
   )
 }
 
-type Props = { task: Task; result: TriageResult; onReanalyze: () => void; busy?: boolean }
+type Props = {
+  task: Task
+  result: TriageResult
+  onReanalyze: () => void
+  /** Set while the analysis awaits a decision: offers handing the task to the agent. */
+  onExecute?: () => void
+  busy?: boolean
+}
 
-export function SuggestionCard({ task, result, onReanalyze, busy }: Props) {
+export function SuggestionCard({ task, result, onReanalyze, onExecute, busy }: Props) {
   const updateTask = useUpdateTask()
   const createTask = useCreateTask()
   const createTag = useCreateTag()
@@ -111,7 +118,7 @@ export function SuggestionCard({ task, result, onReanalyze, busy }: Props) {
   const disabled = working || busy
 
   return (
-    <div className="grid gap-3 rounded-lg border p-3">
+    <div className="grid grid-cols-1 gap-3 rounded-lg border p-3">
       <div className="grid gap-1.5">
         <div className="flex items-center gap-2">
           <Badge className={cn("border-0", verdict.className)}>{verdict.label}</Badge>
@@ -210,9 +217,17 @@ export function SuggestionCard({ task, result, onReanalyze, busy }: Props) {
         <Button size="sm" disabled={disabled || (priorityApplied && dueApplied && tagsApplied && subtasksApplied)} onClick={applyAll}>
           全部采纳
         </Button>
-        <Button size="sm" variant="outline" disabled={disabled} onClick={finish}>
-          完成分析
-        </Button>
+        {onExecute && (
+          <>
+            <Button size="sm" variant="outline" disabled={disabled} onClick={onExecute}>
+              <PlayIcon />
+              让 Agent 执行
+            </Button>
+            <Button size="sm" variant="ghost" disabled={disabled} onClick={finish}>
+              我自己来
+            </Button>
+          </>
+        )}
         <Button size="sm" variant="ghost" className="ml-auto" disabled={disabled} onClick={onReanalyze}>
           重新分析
         </Button>

@@ -1,6 +1,18 @@
 import { useState } from "react"
 import { format } from "date-fns"
-import { BrainIcon, CheckIcon, GlobeIcon, MessageSquareIcon, PlayIcon, TerminalIcon, WrenchIcon, XIcon, type LucideIcon } from "lucide-react"
+import {
+  BrainIcon,
+  CheckIcon,
+  FilePenIcon,
+  GlobeIcon,
+  MessageSquareIcon,
+  PlayIcon,
+  RotateCcwIcon,
+  TerminalIcon,
+  WrenchIcon,
+  XIcon,
+  type LucideIcon,
+} from "lucide-react"
 
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
@@ -14,7 +26,8 @@ const clip = (s: string, n = 240) => (s.length > n ? `${s.slice(0, n)}…` : s)
 /** One readable line per meaningful Codex event; null for noise. */
 function describe(event: RunEvent): Line | null {
   const p = event.payload
-  if (event.method === "turn/started") return { icon: PlayIcon, text: "开始分析" }
+  if (event.method === "turn/started") return { icon: PlayIcon, text: "开始" }
+  if (event.method === "runner/threadRestarted") return { icon: RotateCcwIcon, text: "原来的会话已失效，开了新会话" }
   if (event.method === "turn/completed") {
     const turn = p.turn as { status?: string; error?: { message?: string } | null } | undefined
     return turn?.status === "completed"
@@ -27,7 +40,7 @@ function describe(event: RunEvent): Line | null {
     case "agentMessage": {
       const text = str(item.text).trim()
       if (!text) return null
-      return { icon: MessageSquareIcon, text: text.startsWith("{") ? "输出分析结果" : clip(text) }
+      return { icon: MessageSquareIcon, text: text.startsWith("{") ? "输出结果" : clip(text) }
     }
     case "reasoning": {
       const summary = Array.isArray(item.summary) ? item.summary.map(str).join(" ") : ""
@@ -43,6 +56,11 @@ function describe(event: RunEvent): Line | null {
     }
     case "commandExecution":
       return { icon: TerminalIcon, text: `$ ${clip(str(item.command), 160)}`, failed: typeof item.exitCode === "number" && item.exitCode !== 0 }
+    case "fileChange": {
+      const changes = Array.isArray(item.changes) ? (item.changes as { path?: string }[]) : []
+      const paths = changes.map((c) => str(c.path).split("/agent/").pop()).join("、")
+      return { icon: FilePenIcon, text: `写文件：${clip(paths, 200)}`, failed: item.status === "failed" }
+    }
     case "webSearch":
       return { icon: GlobeIcon, text: `搜索：${str(item.query)}` }
     default:

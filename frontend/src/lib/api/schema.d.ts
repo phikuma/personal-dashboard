@@ -21,6 +21,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tasks/{id}/agent/execute": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Execute Task */
+        post: operations["execute_task"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/{id}/agent/followup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Followup Task */
+        post: operations["followup_task"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent/runs/{id}/diff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Agent Diff */
+        get: operations["get_agent_diff"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agent/runs": {
         parameters: {
             query?: never;
@@ -117,6 +168,76 @@ export interface paths {
         get: operations["get_agent_events"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/calendar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Calendar */
+        get: operations["get_calendar"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ics-feeds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Ics Feeds */
+        get: operations["get_ics_feeds"];
+        put?: never;
+        /** Create Ics Feed */
+        post: operations["create_ics_feed"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ics-feeds/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Ics Feed */
+        delete: operations["delete_ics_feed"];
+        options?: never;
+        head?: never;
+        /** Update Ics Feed */
+        patch: operations["update_ics_feed"];
+        trace?: never;
+    };
+    "/api/v1/ics-feeds/{id}/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rotate Ics Feed */
+        post: operations["rotate_ics_feed"];
         delete?: never;
         options?: never;
         head?: never;
@@ -541,6 +662,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tasks/{id}/completions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Task Completions */
+        get: operations["get_task_completions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tags": {
         parameters: {
             query?: never;
@@ -598,6 +736,16 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AgentExecuteIn */
+        AgentExecuteIn: {
+            /** Message */
+            message?: string | null;
+        };
+        /** AgentFollowupIn */
+        AgentFollowupIn: {
+            /** Message */
+            message: string;
+        };
         /** AgentRunOut */
         AgentRunOut: {
             /** Id */
@@ -628,7 +776,12 @@ export interface components {
             status: "queued" | "running" | "waiting_auth" | "succeeded" | "failed" | "cancelled";
             /** Prompt */
             prompt: string;
-            result: components["schemas"]["TriageResult"] | null;
+            /** Result */
+            result: components["schemas"]["TriageResult"] | components["schemas"]["ExecuteResult"] | null;
+            /** Message */
+            message: string | null;
+            /** Occurrence */
+            occurrence: string | null;
             /** Thread Id */
             thread_id: string | null;
             /** Error */
@@ -673,6 +826,12 @@ export interface components {
             /** Running */
             running: number;
         };
+        /** CalendarEntry */
+        CalendarEntry: {
+            task: components["schemas"]["TaskOut"];
+            /** Projected */
+            projected: boolean;
+        };
         /** Counts */
         Counts: {
             /** Inbox */
@@ -686,6 +845,24 @@ export interface components {
             /** Agent */
             agent: number;
         };
+        /** DiffFile */
+        DiffFile: {
+            /** Path */
+            path: string;
+            /** Old Path */
+            old_path: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "added" | "modified" | "deleted" | "renamed";
+            /** Additions */
+            additions: number;
+            /** Deletions */
+            deletions: number;
+            /** Binary */
+            binary: boolean;
+        };
         /** Duplicate */
         Duplicate: {
             /** Task Id */
@@ -694,6 +871,24 @@ export interface components {
             title: string;
             /** Reason */
             reason: string;
+        };
+        /** ExecuteResult */
+        ExecuteResult: {
+            /** Summary */
+            summary: string;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "done" | "partial" | "blocked";
+            /** Report */
+            report: string;
+            /** Files */
+            files: string[];
+            /** Questions */
+            questions: string[];
+            /** Next Steps */
+            next_steps: string[];
         };
         /** FocusSessionOut */
         FocusSessionOut: {
@@ -843,6 +1038,71 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /** IcsFeedCreate */
+        IcsFeedCreate: {
+            /** Name */
+            name: string;
+            /**
+             * @default {
+             *       "list_ids": [],
+             *       "tag_ids": [],
+             *       "include_done": false
+             *     }
+             */
+            filters?: components["schemas"]["IcsFilters"];
+        };
+        /** IcsFeedOut */
+        IcsFeedOut: {
+            /** Id */
+            id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Name */
+            name: string;
+            /** Token */
+            token: string;
+            filters: components["schemas"]["IcsFilters"];
+            /** Url */
+            url: string;
+            /** Webcal Url */
+            webcal_url: string;
+            /** Last Accessed At */
+            last_accessed_at: string | null;
+        };
+        /** IcsFeedPatch */
+        IcsFeedPatch: {
+            /** Name */
+            name?: string | null;
+            filters?: components["schemas"]["IcsFilters"] | null;
+        };
+        /** IcsFilters */
+        IcsFilters: {
+            /**
+             * List Ids
+             * @default []
+             */
+            list_ids?: string[];
+            /**
+             * Tag Ids
+             * @default []
+             */
+            tag_ids?: string[];
+            /** Assignee */
+            assignee?: ("me" | "agent") | null;
+            /**
+             * Include Done
+             * @default false
+             */
+            include_done?: boolean;
+        };
         /** ListCreate */
         ListCreate: {
             /** Name */
@@ -950,6 +1210,15 @@ export interface components {
              */
             ok: boolean;
         };
+        /** RunDiff */
+        RunDiff: {
+            /** Files */
+            files: components["schemas"]["DiffFile"][];
+            /** Patch */
+            patch: string;
+            /** Truncated */
+            truncated: boolean;
+        };
         /** SectionOut */
         SectionOut: {
             /** Id */
@@ -1051,6 +1320,21 @@ export interface components {
             name?: string | null;
             /** Color */
             color?: string | null;
+        };
+        /** TaskCompletionOut */
+        TaskCompletionOut: {
+            /** Id */
+            id: string;
+            /**
+             * Occurrence
+             * Format: date
+             */
+            occurrence: string;
+            /**
+             * Completed At
+             * Format: date-time
+             */
+            completed_at: string;
         };
         /** TaskCreate */
         TaskCreate: {
@@ -1338,6 +1622,107 @@ export interface operations {
             };
         };
     };
+    execute_task: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentExecuteIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentRunOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    followup_task: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentFollowupIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentRunOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_agent_diff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunDiff"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_agent_runs: {
         parameters: {
             query?: {
@@ -1490,6 +1875,189 @@ export interface operations {
                 };
                 content: {
                     "text/event-stream": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_calendar: {
+        parameters: {
+            query: {
+                start: string;
+                end: string;
+                include_done?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarEntry"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_ics_feeds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IcsFeedOut"][];
+                };
+            };
+        };
+    };
+    create_ics_feed: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IcsFeedCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IcsFeedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_ics_feed: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Result"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_ics_feed: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IcsFeedPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IcsFeedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rotate_ics_feed: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IcsFeedOut"];
                 };
             };
             /** @description Validation Error */
@@ -2506,6 +3074,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Result"];
+                };
+            };
+        };
+    };
+    get_task_completions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskCompletionOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

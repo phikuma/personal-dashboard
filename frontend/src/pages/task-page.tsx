@@ -22,7 +22,7 @@ import { PlainTaskList, SortableTaskList } from "@/features/tasks/task-list"
 import { useSelectedTask } from "@/features/tasks/use-selected-task"
 import type { TaskList } from "@/lib/api/types"
 
-function DetailPane() {
+export function DetailPane() {
   const [selectedId, select] = useSelectedTask()
   const wide = useMediaQuery("(min-width: 1024px)")
 
@@ -52,7 +52,7 @@ type FrameProps = {
   children: ReactNode
 }
 
-function PageFrame({ title, count, actions, fullBleed, children }: FrameProps) {
+export function PageFrame({ title, count, actions, fullBleed, children }: FrameProps) {
   return (
     <div className="flex h-full min-h-0">
       <div className="flex min-w-0 flex-1 flex-col">
@@ -289,17 +289,33 @@ export function CompletedPage() {
 
 const AGENT_COLUMNS: { key: string; label: string; hint: string }[] = [
   { key: "triaging", label: "分析中", hint: "Agent 正在分析" },
-  { key: "awaiting_decision", label: "待你决策", hint: "看看建议，采纳或完成分析" },
-  { key: "executing", label: "执行中", hint: "Agent 正在执行（M4）" },
-  { key: "awaiting_review", label: "待验收", hint: "Agent 做完了，等你验收（M4）" },
+  { key: "awaiting_decision", label: "待你决策", hint: "看看建议：让它执行，或者自己来" },
+  { key: "executing", label: "执行中", hint: "Agent 正在执行" },
+  { key: "awaiting_review", label: "待验收", hint: "Agent 做完了，等你验收" },
 ]
 
 /** Tasks handed to the agent, one column per agent state. Read-only: states move by actions. */
 export function AgentPage() {
   const { data: tasks = [], isLoading } = useTasks({ kind: "view", view: "agent" })
   const [selectedId, select] = useSelectedTask()
-  const byState = (key: string) => tasks.filter((t) => !t.parent_id && t.agent_state === key)
-  const idle = tasks.filter((t) => !t.parent_id && !t.agent_state)
+  const roots = tasks.filter((t) => !t.parent_id)
+  const columns = [
+    ...AGENT_COLUMNS.map((col) => ({ ...col, optional: false, cards: roots.filter((t) => t.agent_state === col.key) })),
+    {
+      key: "idle",
+      label: "已指派",
+      hint: "",
+      optional: true,
+      cards: roots.filter((t) => !t.agent_state && !t.repeat_rule),
+    },
+    {
+      key: "scheduled",
+      label: "定时执行",
+      hint: "",
+      optional: true,
+      cards: roots.filter((t) => !t.agent_state && t.repeat_rule),
+    },
+  ]
 
   return (
     <PageFrame title="Agent" fullBleed>
@@ -309,20 +325,19 @@ export function AgentPage() {
         </div>
       ) : (
         <div className="flex h-full items-start gap-3 overflow-x-auto px-3 pb-4 max-sm:snap-x max-sm:snap-mandatory sm:px-6">
-          {[...AGENT_COLUMNS, { key: "", label: "已指派", hint: "指派给 Agent、还没开始的任务" }].map((col) => {
-            const cards = col.key ? byState(col.key) : idle
-            if (!col.key && cards.length === 0) return null
+          {columns.map(({ key, label, hint, optional, cards }) => {
+            if (optional && cards.length === 0) return null
             return (
-              <div key={col.key || "idle"} className="flex max-h-full w-[85vw] shrink-0 snap-center flex-col rounded-xl bg-muted/60 sm:w-72">
+              <div key={key} className="flex max-h-full w-[85vw] shrink-0 snap-center flex-col rounded-xl bg-muted/60 sm:w-72">
                 <div className="flex h-10 shrink-0 items-center gap-2 px-3">
-                  <span className="text-sm font-medium">{col.label}</span>
+                  <span className="text-sm font-medium">{label}</span>
                   <span className="text-xs text-muted-foreground">{cards.length}</span>
                 </div>
                 <div className="flex min-h-16 flex-col gap-2 overflow-y-auto px-2 pb-2">
                   {cards.length ? (
                     cards.map((t) => <TaskCard key={t.id} task={t} selected={selectedId === t.id} onSelect={() => select(t.id)} />)
                   ) : (
-                    <p className="px-1 py-3 text-xs text-muted-foreground">{col.hint}</p>
+                    <p className="px-1 py-3 text-xs text-muted-foreground">{hint}</p>
                   )}
                 </div>
               </div>

@@ -4,9 +4,11 @@ import { useNavigate } from "react-router"
 import { toast } from "sonner"
 import {
   ArrowUpLeftIcon,
+  BotIcon,
   InboxIcon,
   ListIcon,
   MoreHorizontalIcon,
+  RepeatIcon,
   RotateCcwIcon,
   TimerIcon,
   Trash2Icon,
@@ -30,7 +32,7 @@ import { AgentDispatchButton, AgentPanel } from "@/features/agent/agent-panel"
 import { useFocusActions, useFocusStats } from "@/features/focus/api"
 import { formatDuration } from "@/features/focus/use-focus-clock"
 import { useLists } from "@/features/lists/api"
-import { useDeleteTask, useMoveTask, useRestoreTask, useTask, useUpdateTask } from "@/features/tasks/api"
+import { useCompletions, useDeleteTask, useMoveTask, useRestoreTask, useTask, useUpdateTask } from "@/features/tasks/api"
 import { DatePicker } from "@/features/tasks/date-picker"
 import { PriorityMenu } from "@/features/tasks/priority-menu"
 import { Subtasks } from "@/features/tasks/subtasks"
@@ -103,6 +105,7 @@ function DetailBody({ task }: { task: Task }) {
   const restoreTask = useRestoreTask()
   const { start: startFocus } = useFocusActions()
   const { data: focus } = useFocusStats(task.id)
+  const { data: completions = [] } = useCompletions(task.id, !!task.repeat_rule)
   const navigate = useNavigate()
   const trashed = !!task.deleted_at
   const update = (body: TaskUpdate) => updateTask.mutate({ id: task.id, body })
@@ -147,6 +150,14 @@ function DetailBody({ task }: { task: Task }) {
                     <TimerIcon />
                     开始专注
                   </DropdownMenuItem>
+                  {task.repeat_rule && (
+                    <DropdownMenuItem
+                      onSelect={() => update({ assignee: task.assignee === "agent" ? "me" : "agent" })}
+                    >
+                      <BotIcon />
+                      {task.assignee === "agent" ? "改为自己做" : "交给 Agent 定时执行"}
+                    </DropdownMenuItem>
+                  )}
                   {!task.parent_id && (
                     <DropdownMenuSub>
                       <DropdownMenuSubTrigger>
@@ -233,6 +244,15 @@ function DetailBody({ task }: { task: Task }) {
           {list?.is_inbox ? <InboxIcon className="size-3.5" /> : <ListIcon className="size-3.5" />}
           {list ? (list.is_inbox ? "收集箱" : list.name) : ""}
         </span>
+        {task.repeat_rule && completions.length > 0 && (
+          <span
+            className="flex items-center gap-1"
+            title={`上次完成：${format(new Date(completions[0].completed_at), "M月d日 HH:mm")}`}
+          >
+            <RepeatIcon className="size-3.5" />
+            已完成 {completions.length} 次
+          </span>
+        )}
         {!!focus?.task_focus_seconds && (
           <span className="flex items-center gap-1" title="累计专注">
             <TimerIcon className="size-3.5" />

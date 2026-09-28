@@ -2,15 +2,32 @@ import { useEffect, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 
 import { api, unwrap } from "@/lib/api/client"
+import type { components } from "@/lib/api/schema"
 import type { ResponseOf, paths } from "@/lib/api/types"
 import { invalidateTaskData } from "@/features/tasks/api"
 
 export type AgentRun = ResponseOf<paths["/api/v1/agent/runs/{id}"]["get"]>
-export type TriageResult = NonNullable<AgentRun["result"]>
+export type TriageResult = components["schemas"]["TriageResult"]
+export type ExecuteResult = components["schemas"]["ExecuteResult"]
+export type RunDiff = ResponseOf<paths["/api/v1/agent/runs/{id}/diff"]["get"]>
 export type AgentStatus = ResponseOf<paths["/api/v1/agent/status"]["get"]>
 
 export const ACTIVE_RUN_STATES: AgentRun["status"][] = ["queued", "running", "waiting_auth"]
 export const isActive = (run?: AgentRun) => !!run && ACTIVE_RUN_STATES.includes(run.status)
+export const KIND_LABELS: Record<AgentRun["kind"], string> = {
+  triage: "分析",
+  execute: "执行",
+  followup: "追问",
+  scheduled: "定时执行",
+}
+
+/** execute / followup / scheduled: runs that may write files and end in review. */
+export const isExecution = (run?: AgentRun) => !!run && run.kind !== "triage"
+
+export const triageResult = (run?: AgentRun) =>
+  run?.kind === "triage" && run.result ? (run.result as TriageResult) : null
+export const executeResult = (run?: AgentRun) =>
+  isExecution(run) && run?.result ? (run.result as ExecuteResult) : null
 
 /** Runs for one task, newest first; polls while one is in flight. */
 export function useTaskRuns(taskId: string) {
@@ -46,6 +63,41 @@ export function useTriage() {
     mutationFn: (taskId: string) =>
       unwrap(api.POST("/api/v1/tasks/{id}/agent/triage", { params: { path: { id: taskId } } })),
     onSettled: invalidate,
+  })
+}
+
+export function useExecute() {
+  const invalidate = useInvalidateAgent()
+  return useMutation({
+    mutationFn: ({ taskId, message }: { taskId: string; message?: string | null }) =>
+      unwrap(
+        api.POST("/api/v1/tasks/{id}/agent/execute", {
+          params: { path: { id: taskId } },
+          body: { message: message?.trim() || null },
+        }),
+      ),
+    onSettled: invalidate,
+  })
+}
+
+export function useFollowup() {
+  const invalidate = useInvalidateAgent()
+  return useMutation({
+    mutationFn: ({ taskId, message }: { taskId: string; message: string }) =>
+      unwrap(
+        api.POST("/api/v1/tasks/{id}/agent/followup", { params: { path: { id: taskId } }, body: { message } }),
+      ),
+    onSettled: invalidate,
+  })
+}
+
+/** File list and patch between a run's before/after snapshots. */
+export function useRunDiff(run: AgentRun | undefined, enabled: boolean) {
+  return useQuery({
+    queryKey: ["agent", "diff", run?.id],
+    queryFn: () => unwrap(api.GET("/api/v1/agent/runs/{id}/diff", { params: { path: { id: run!.id } } })),
+    enabled: enabled && !!run?.commit_before && !!run?.commit_after,
+    staleTime: Infinity,
   })
 }
 
