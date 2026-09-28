@@ -83,6 +83,7 @@ def test_adapter_configuration_and_lifecycle(config, monkeypatch):
     adapter = module.CodexAdapter(config)
     sdk = adapter.codex
     assert sdk.config.env["CODEX_HOME"] == str(config.codex_home)
+    assert config.codex_home.is_dir() and config.codex_home.stat().st_mode & 0o777 == 0o700
     assert sdk.config.env["NO_PROXY"] == sdk.config.env["no_proxy"] == "127.0.0.1,localhost"
     assert sdk.config.config_overrides == (
         'mcp_servers.todo.url="http://127.0.0.1:8000/mcp/"',

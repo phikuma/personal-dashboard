@@ -35,6 +35,8 @@ class CodexAdapter:
     def __init__(self, config: Config):
         env = {**os.environ, "NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost"}
         if config.codex_home is not None:
+            # Codex refuses to start when CODEX_HOME is missing; holds auth.json, so owner-only.
+            config.codex_home.mkdir(mode=0o700, parents=True, exist_ok=True)
             env["CODEX_HOME"] = str(config.codex_home.resolve())
         cache_home = (config.data_dir / "agent-env").resolve()
         for key, folder in (
