@@ -4,7 +4,9 @@ import { AppLayout } from "@/components/layout/app-layout"
 import { CalendarPage } from "@/pages/calendar-page"
 import { DrivePage } from "@/pages/drive-page"
 import { FocusPage } from "@/pages/focus-page"
+import { OverviewPage } from "@/pages/overview-page"
 import { ReviewPage } from "@/pages/review-page"
+import { TopicPage } from "@/pages/topic-page"
 import { SettingsPage } from "@/pages/settings-page"
 import {
   AgentPage,
@@ -35,6 +37,8 @@ export const router = createBrowserRouter([
       { path: "files", element: <Navigate to="/files/drive" replace /> },
       { path: "files/:root/*", element: <DrivePage /> },
       { path: "focus", element: <FocusPage /> },
+      { path: "overview", element: <OverviewPage /> },
+      { path: "topics/:topicId", element: <TopicPage /> },
       { path: "review", element: <ReviewPage /> },
       { path: "agent", element: <AgentPage /> },
       { path: "tasks/:taskId", element: <TaskRedirect /> },

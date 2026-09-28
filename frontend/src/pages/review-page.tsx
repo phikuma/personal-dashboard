@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { formatDuration } from "@/features/focus/use-focus-clock"
 import { useReview, type Review, type ReviewDay, type ReviewItem } from "@/features/review/api"
+import { WeekReports } from "@/features/review/reports"
 import { useSelectedTask } from "@/features/tasks/use-selected-task"
 import { PageFrame } from "@/pages/task-page"
 
@@ -213,6 +214,7 @@ export function ReviewPage() {
       ) : (
         <div className="grid grid-cols-1 gap-6 pt-2">
           <Summary review={review} />
+          <WeekReports start={start} />
           {nothing ? (
             <div className="py-10 text-center text-sm text-muted-foreground">{isCurrent ? "这周还没有记录" : "这周没有记录"}</div>
           ) : (

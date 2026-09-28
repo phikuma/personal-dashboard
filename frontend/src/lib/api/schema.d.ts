@@ -573,6 +573,161 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Overview
+         * @description Topics ranked by recent activity, with the edges between them (§8.9).
+         */
+        get: operations["get_overview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/topics/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Topic */
+        get: operations["get_topic"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/topics/{id}/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Topic Task
+         * @description Pin a task to a topic by hand.
+         */
+        post: operations["add_topic_task"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/topics/{id}/tasks/{task_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Topic Task
+         * @description Take a task out of a topic; later refreshes won't put it back.
+         */
+        delete: operations["remove_topic_task"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/{id}/topics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Task Topics
+         * @description Empty for tasks outside the knowledge scope, so task detail can always ask.
+         */
+        get: operations["get_task_topics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/knowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Knowledge */
+        get: operations["get_knowledge"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/knowledge/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refresh Knowledge
+         * @description Queue a full refresh (pending tasks, merge, assignment, stories). 409 if one is active.
+         */
+        post: operations["refresh_knowledge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Reports */
+        get: operations["get_reports"];
+        put?: never;
+        /**
+         * Create Report
+         * @description Queue a weekly report run. 409 if that kind for that week is already queued/running.
+         */
+        post: operations["create_report"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/settings": {
         parameters: {
             query?: never;
@@ -1110,14 +1265,14 @@ export interface components {
              */
             updated_at: string;
             /** Task Id */
-            task_id: string;
+            task_id: string | null;
             /** Task Title */
-            task_title: string;
+            task_title: string | null;
             /**
              * Kind
              * @enum {string}
              */
-            kind: "triage" | "execute" | "followup" | "scheduled";
+            kind: "triage" | "execute" | "followup" | "scheduled" | "knowledge" | "report";
             /**
              * Status
              * @enum {string}
@@ -1126,7 +1281,8 @@ export interface components {
             /** Prompt */
             prompt: string;
             /** Result */
-            result: components["schemas"]["TriageResult"] | components["schemas"]["ExecuteResult"] | null;
+            result: components["schemas"]["TriageResult"] | components["schemas"]["ExecuteResult"] | components["schemas"]["KnowledgeResult"] | components["schemas"]["ReportResult"] | null;
+            progress: components["schemas"]["KnowledgeProgress"] | null;
             /** Message */
             message: string | null;
             /** Occurrence */
@@ -1303,6 +1459,18 @@ export interface components {
             title: string;
             /** Reason */
             reason: string;
+        };
+        /** EntityRef */
+        EntityRef: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "project" | "system" | "org" | "person" | "topic";
         };
         /** ExecuteResult */
         ExecuteResult: {
@@ -1554,6 +1722,43 @@ export interface components {
             /** Created */
             created: boolean;
         };
+        /** KnowledgeProgress */
+        KnowledgeProgress: {
+            /**
+             * Stage
+             * @enum {string}
+             */
+            stage: "extract" | "merge" | "assign" | "summarize";
+            /** Done */
+            done: number;
+            /** Total */
+            total: number;
+        };
+        /** KnowledgeResult */
+        KnowledgeResult: {
+            /** Summary */
+            summary: string;
+            /** Tasks Processed */
+            tasks_processed: number;
+            /** Entities */
+            entities: number;
+            /** Topics */
+            topics: number;
+            /** Changed Topics */
+            changed_topics: number;
+        };
+        /** KnowledgeStatus */
+        KnowledgeStatus: {
+            /** Entities */
+            entities: number;
+            /** Topics */
+            topics: number;
+            /** Pending Tasks */
+            pending_tasks: number;
+            /** Last Refresh At */
+            last_refresh_at: string | null;
+            run: components["schemas"]["AgentRunOut"] | null;
+        };
         /** ListCreate */
         ListCreate: {
             /** Name */
@@ -1568,6 +1773,12 @@ export interface components {
              * @enum {string}
              */
             view_mode?: "list" | "kanban";
+            /**
+             * Knowledge Scope
+             * @default work
+             * @enum {string}
+             */
+            knowledge_scope?: "work" | "personal" | "excluded";
         };
         /** ListMove */
         ListMove: {
@@ -1607,6 +1818,12 @@ export interface components {
              * @enum {string}
              */
             view_mode: "list" | "kanban";
+            /**
+             * Knowledge Scope
+             * @default work
+             * @enum {string}
+             */
+            knowledge_scope: "work" | "personal" | "excluded";
             /** Archived At */
             archived_at: string | null;
             /** Deleted At */
@@ -1627,6 +1844,8 @@ export interface components {
             view_mode?: ("list" | "kanban") | null;
             /** Archived */
             archived?: boolean | null;
+            /** Knowledge Scope */
+            knowledge_scope?: ("work" | "personal" | "excluded") | null;
         };
         /** Move */
         Move: {
@@ -1641,6 +1860,42 @@ export interface components {
             paths: string[];
             /** To */
             to: string;
+        };
+        /** Overview */
+        Overview: {
+            /** Window */
+            window: number;
+            knowledge: components["schemas"]["KnowledgeStatus"];
+            /** Topics */
+            topics: components["schemas"]["OverviewTopic"][];
+            /** Edges */
+            edges: components["schemas"]["TopicEdge"][];
+        };
+        /** OverviewTopic */
+        OverviewTopic: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+            /** Status */
+            status: string | null;
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "work" | "personal";
+            /** Activity */
+            activity: number;
+            /** Weeks */
+            weeks: number[];
+            /** Task Count */
+            task_count: number;
+            /** Open Count */
+            open_count: number;
+            /** Last Active */
+            last_active: string | null;
         };
         /** PathInput */
         PathInput: {
@@ -1676,6 +1931,50 @@ export interface components {
             path: string;
             /** Name */
             name: string;
+        };
+        /** ReportCreate */
+        ReportCreate: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "personal" | "work";
+            /**
+             * Start
+             * Format: date
+             */
+            start: string;
+        };
+        /** ReportOut */
+        ReportOut: {
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "personal" | "work";
+            /**
+             * Start
+             * Format: date
+             */
+            start: string;
+            /** Markdown */
+            markdown: string;
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            /** Run Id */
+            run_id: string | null;
+        };
+        /** ReportResult */
+        ReportResult: {
+            /** Summary */
+            summary: string;
+            /** Report Id */
+            report_id: string;
         };
         /** Result */
         Result: {
@@ -1855,6 +2154,16 @@ export interface components {
             /** Pomo Auto Start Next */
             pomo_auto_start_next: boolean;
             /**
+             * Report Template Personal
+             * @default
+             */
+            report_template_personal: string;
+            /**
+             * Report Template Work
+             * @default
+             */
+            report_template_work: string;
+            /**
              * Created At
              * Format: date-time
              */
@@ -1881,6 +2190,10 @@ export interface components {
             pomo_long_break_interval?: number | null;
             /** Pomo Auto Start Next */
             pomo_auto_start_next?: boolean | null;
+            /** Report Template Personal */
+            report_template_personal?: string | null;
+            /** Report Template Work */
+            report_template_work?: string | null;
         };
         /** TagCreate */
         TagCreate: {
@@ -2138,6 +2451,90 @@ export interface components {
             /** Codex Thread Id */
             codex_thread_id?: string | null;
         };
+        /** TopicDetail */
+        TopicDetail: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+            /** Summary */
+            summary: string;
+            /** Status */
+            status: string | null;
+            /** Open Items */
+            open_items: string[];
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Entities */
+            entities: components["schemas"]["EntityRef"][];
+            /** Tasks */
+            tasks: components["schemas"]["TopicTask"][];
+            /** Neighbors */
+            neighbors: components["schemas"]["TopicNeighbor"][];
+        };
+        /** TopicEdge */
+        TopicEdge: {
+            /** Source */
+            source: string;
+            /** Target */
+            target: string;
+            /** Weight */
+            weight: number;
+        };
+        /** TopicNeighbor */
+        TopicNeighbor: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Weight */
+            weight: number;
+        };
+        /** TopicRef */
+        TopicRef: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /** TopicTask */
+        TopicTask: {
+            /** Task Id */
+            task_id: string;
+            /** Title */
+            title: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "open" | "done" | "wont_do";
+            /** List Name */
+            list_name: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Completed At */
+            completed_at: string | null;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "llm" | "manual";
+            /** Reason */
+            reason: string | null;
+        };
+        /** TopicTaskIn */
+        TopicTaskIn: {
+            /** Task Id */
+            task_id: string;
+        };
         /** TrashItem */
         TrashItem: {
             /** Id */
@@ -2228,6 +2625,13 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /** WeekReports */
+        WeekReports: {
+            /** Reports */
+            reports: components["schemas"]["ReportOut"][];
+            /** Runs */
+            runs: components["schemas"]["AgentRunOut"][];
         };
     };
     responses: never;
@@ -3395,6 +3799,270 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DidaImportResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_overview: {
+        parameters: {
+            query?: {
+                window?: 14 | 30 | 90;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Overview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_topic: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TopicDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_topic_task: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TopicTaskIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Result"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_topic_task: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Result"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_task_topics: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TopicRef"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_knowledge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeStatus"];
+                };
+            };
+        };
+    };
+    refresh_knowledge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentRunOut"];
+                };
+            };
+        };
+    };
+    get_reports: {
+        parameters: {
+            query: {
+                start: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeekReports"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_report: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReportCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentRunOut"];
                 };
             };
             /** @description Validation Error */

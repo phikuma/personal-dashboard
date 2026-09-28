@@ -10,6 +10,7 @@ import { AgentSettings } from "@/features/agent/agent-settings"
 import { useSettings, useTestBark, useUpdateSettings } from "@/features/settings/api"
 import { DidaImport } from "@/features/settings/dida-import"
 import { IcsFeeds } from "@/features/settings/ics-feeds"
+import { KnowledgeSettings } from "@/features/settings/knowledge-settings"
 import type { Settings, SettingsUpdate } from "@/lib/api/types"
 
 const TIMEZONES = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : []
@@ -146,6 +147,7 @@ export function SettingsPage() {
 
           <IcsFeeds />
           <AgentSettings />
+          <KnowledgeSettings />
           <DidaImport />
         </div>
       </div>

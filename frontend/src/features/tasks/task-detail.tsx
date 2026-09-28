@@ -38,6 +38,7 @@ import { DatePicker } from "@/features/tasks/date-picker"
 import { PriorityMenu } from "@/features/tasks/priority-menu"
 import { Subtasks } from "@/features/tasks/subtasks"
 import { TagPicker } from "@/features/tasks/tag-picker"
+import { TaskTopics } from "@/features/knowledge/task-topics"
 import { useSelectedTask } from "@/features/tasks/use-selected-task"
 import type { Task, TaskUpdate } from "@/lib/api/types"
 
@@ -239,6 +240,7 @@ function DetailBody({ task }: { task: Task }) {
         <Subtasks parent={task} disabled={trashed} />
         <Attachments task={task} disabled={trashed} />
         <TagPicker value={task.tag_ids} onChange={(tag_ids) => update({ tag_ids })} disabled={trashed} />
+        <TaskTopics taskId={task.id} />
       </div>
 
       <div className="flex h-10 shrink-0 items-center justify-between border-t px-4 text-xs text-muted-foreground">

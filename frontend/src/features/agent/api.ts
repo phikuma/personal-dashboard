@@ -19,10 +19,13 @@ export const KIND_LABELS: Record<AgentRun["kind"], string> = {
   execute: "执行",
   followup: "追问",
   scheduled: "定时执行",
+  knowledge: "更新总览",
+  report: "周报",
 }
 
 /** execute / followup / scheduled: runs that may write files and end in review. */
-export const isExecution = (run?: AgentRun) => !!run && run.kind !== "triage"
+export const isExecution = (run?: AgentRun) =>
+  !!run && (run.kind === "execute" || run.kind === "followup" || run.kind === "scheduled")
 
 export const triageResult = (run?: AgentRun) =>
   run?.kind === "triage" && run.result ? (run.result as TriageResult) : null
