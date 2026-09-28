@@ -1,6 +1,6 @@
 # 架构设计
 
-> 状态：M1、M3、M4 已完成（除 VPS 上线相关的验证），M2 云盘未开始。实现中如有偏离，先改本文档再改代码。
+> 状态：M1、M3、M4 已完成（除 VPS 上线相关的验证），M2 云盘进行中。实现中如有偏离，先改本文档再改代码。
 
 ## 1. 定位
 
@@ -181,7 +181,7 @@ data/
 ### 备份
 
 - `app.db`：litestream 持续复制到 R2
-- `drive/`、`agent/`：每日 restic 到 R2
+- `drive/`、`agent/`：每天用 restic 备份到 R2（systemd timer），保留 7 天、4 周、6 个月的快照
 - **不备份 `codex/`**：恢复旧的 `auth.json` 等于拿已作废的 refresh token 去续期，会导致登录失效
 - `agent-env/`、`runs/`、`uploads/` 不备份
 
@@ -253,11 +253,15 @@ data/
 
 **task_completions**：`task_id`、`occurrence`（被完成的那一次的日期）、`completed_at`。记录重复任务的完成历史。
 
-**files**（云盘索引）：`path`（相对 `drive/`，唯一）、`is_dir`、`size`、`mime`、`sha256?`、`mtime`。索引可由扫描重建。
+**files**（云盘索引）：`path`（相对 `drive/`，未删除的行里唯一）、`is_dir`、`size`、`mime`、`mtime`、`inode`、`deleted_at?`、`trash_key?`。
 
-**task_attachments**：`task_id`、`file_id`。
+- 以文件系统为准，索引的作用是给文件一个稳定的 id（附件引用它），并支持按名称搜索。
+- 对账扫描时，如果一个路径消失、另一个路径出现且 inode 相同，就当作移动，id 不变。这样在 ssh 里或者 agent 在外面改名，附件也不会丢。
+- 删除进回收站时，整棵子树的行都打上同一个 `deleted_at`，`trash_key` 指向被删的那一层；恢复时一起清掉。
 
-**upload_sessions**：`target_path`、`size`、`chunk_size`、`received_chunks`、`expires_at`。
+**task_attachments**：`task_id`、`file_id`。文件被彻底删除时连带删除。
+
+**upload_sessions**：`dir`、`name`、`size`、`chunk_size`、`received`（已收到的分片序号）、`expires_at`。
 
 **ics_feeds**：`name`、`token`、`filters`（JSON：清单、标签、负责人、是否包含已完成）、`last_accessed_at?`。见 §8.5。
 
@@ -348,16 +352,31 @@ data/
 
 ### 8.4 云盘
 
-- **以文件系统为准**，`files` 表只是索引。app 启动时和定时任务里各做一次对账扫描。
-- 所有路径在服务端规范化，拒绝跳出 `drive/` 根目录（防 `..` 和符号链接）。
-- **删除**：移到 `trash/` 并记录原路径，30 天后清理。
-- **分片上传**（绕过 100MB 限制）：
-  1. `POST /api/v1/drive/uploads` → 返回会话 id 和分片大小（≤ 50MB）
-  2. `PUT /api/v1/drive/uploads/{id}/chunks/{n}` → 上传单个分片
-  3. `GET /api/v1/drive/uploads/{id}` → 已收到哪些分片（断点续传）
-  4. `POST /api/v1/drive/uploads/{id}/complete` → 合并、移到目标路径、写索引
-- **下载与预览**支持 HTTP Range（视频拖动进度条需要）。预览类型：图片、PDF、Markdown、文本、音视频。
-- 界面上有两个根目录：「我的云盘」（`drive/`）和「Agent」（`agent/`，只读）。agent 的产出可以一键「收进云盘」（复制到 `drive/`）。
+**以文件系统为准**：`data/drive/` 就是真实的文件树，ssh 上去、agent 在沙箱里都能直接用 `ls`、`rg`、脚本处理。`files` 表只是索引（§7）。
+
+- **两个根目录**：「我的云盘」（`drive/`，可读写）和「Agent」（`agent/`，只读，隐藏 `.git`）。
+- **路径安全**：所有路径在服务端规范化。拒绝绝对路径和 `..`；解析符号链接后必须仍在根目录内。文件名不能含 `/` 和 NUL，不能是 `.`、`..`，不超过 255 字节。
+- **操作**：新建文件夹、重命名、移动、删除（进回收站），界面上可以多选。
+  - 重命名、移动遇到重名时报冲突，由界面提示。
+  - 上传、收进云盘遇到重名时自动改成 `名字 (1).ext`。
+- **回收站**：删除的文件或文件夹移到 `trash/<id>/`。
+  - 可以恢复到原路径，原路径被占用时自动改名。
+  - 可以彻底删除、清空；30 天后自动清理。
+- **对账**：app 启动时和之后每 10 分钟扫描一次 `drive/`，补上外部新增的，删掉已经消失的，按 inode 识别外部的移动。app 自己的操作即时更新索引。
+- **分片上传**（绕过 Cloudflare 的 100MB 限制）：分片 10MB，前端 3 路并发。
+  1. `POST /api/v1/drive/uploads`（目标文件夹、文件名、大小）→ 会话 id、分片大小、已收到的分片
+  2. `PUT /api/v1/drive/uploads/{id}/chunks/{n}`：请求体就是这一片的原始字节
+  3. `GET /api/v1/drive/uploads/{id}`：查已收到哪些分片，用于断点续传
+  4. `POST /api/v1/drive/uploads/{id}/complete`：校验大小，移到目标位置，写索引
+  - 分片直接写进 `uploads/<id>.part` 的对应偏移，最后不用再合并。会话 24 小时过期，由定时任务清理。
+  - 断点续传：前端按「文件名 + 大小 + 修改时间」记住会话 id。刷新页面后重新选同一个文件，就从断点接着传。
+  - 可以拖入整个文件夹，按原来的目录结构上传。
+- **下载与预览**：`GET /api/v1/drive/raw?root=&path=`，支持 HTTP Range（视频拖动进度条需要）；加 `download=1` 时按附件下载。
+  - 图片、PDF、音视频直接用这个地址预览。
+  - Markdown 渲染后显示；文本和代码显示前 1MB。
+- **收进云盘**：把 Agent 根目录下的文件或文件夹复制到云盘，默认放到 `Agent 产出/`。执行结果卡片里列出的产出文件，也可以直接收进云盘。
+- **搜索**：按文件名搜索，走索引。
+- **任务附件**：任务详情里可以从云盘选文件，也可以直接上传（放进 `附件/`）。移除附件不会删除文件。agent 运行时，提示词里会列出附件的绝对路径，由 agent 直接读取（§9.6）。
 
 ### 8.5 日历订阅（ICS 导出）
 
@@ -509,7 +528,7 @@ agent/                    git 仓库
 - `create_task(...)`：包括给你建「需要你决定」的任务
 - `update_task(id, ...)`：只允许改标题、正文、标签、子任务、优先级、日期；不能把任务标记完成，不能删除
 
-云盘不走 MCP：Codex 沙箱不限制读，agent 直接读 `drive/` 下的文件即可。
+云盘不走 MCP：Codex 沙箱不限制读，提示词里给出云盘根目录和任务附件的绝对路径，agent 直接读；`get_task` 也返回附件路径。agent 不能写云盘（它不在可写目录里），产出放在自己的家里，由你决定是否收进云盘。
 
 ### 9.7 Codex 配置
 
@@ -568,7 +587,7 @@ runner 只通过 `codex_adapter.py` 使用 Codex：启动/恢复 thread、运行
 
 ### M2：云盘
 
-- [ ] 浏览、新建文件夹、重命名、移动、删除到回收站
+- [ ] 浏览、新建文件夹、重命名、移动、删除到回收站、按名称搜索
 - [ ] 分片上传、断点续传
 - [ ] 下载与预览（支持 Range）
 - [ ] 任务附件
