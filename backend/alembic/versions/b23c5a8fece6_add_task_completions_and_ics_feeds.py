@@ -1,7 +1,7 @@
 """add task completions and ics feeds
 
 Revision ID: b23c5a8fece6
-Revises: 1f3411aa1eb2
+Revises: 8a742b6f913c
 Create Date: 2026-09-28 12:57:26.823863
 
 """
@@ -15,7 +15,7 @@ from app.core.types import UTCDateTime
 
 # revision identifiers, used by Alembic.
 revision: str = "b23c5a8fece6"
-down_revision: str | Sequence[str] | None = "1f3411aa1eb2"
+down_revision: str | Sequence[str] | None = "8a742b6f913c"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
