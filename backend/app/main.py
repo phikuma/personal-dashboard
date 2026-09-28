@@ -14,6 +14,7 @@ from app.api import (
     folders,
     ics,
     imports,
+    knowledge,
     lists,
     review,
     sections,
@@ -40,6 +41,7 @@ def ensure_defaults(factory):
                 TaskList(
                     name="收集箱",
                     is_inbox=True,
+                    knowledge_scope="personal",
                     sort_key=key_for(db, TaskList, container(TaskList, folder_id=None)),
                 )
             )
@@ -100,6 +102,7 @@ def create_app(app_config: Config | None = None, session_factory=None):
         drive.router,
         ics.router,
         imports.router,
+        knowledge.router,
         settings.router,
         focus.router,
         folders.router,

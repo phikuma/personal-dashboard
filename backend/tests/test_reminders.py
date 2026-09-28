@@ -101,6 +101,7 @@ def test_scheduler_configuration(factory, config):
             "agent_schedule_tick",
             "purge_trash",
             "drive_reconcile",
+            "knowledge_tick",
         }
         assert all(job.max_instances == 1 for job in scheduler.get_jobs())
         assert all(job.coalesce for job in scheduler.get_jobs())

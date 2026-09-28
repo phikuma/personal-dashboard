@@ -6,6 +6,7 @@ from app.core.types import utcnow
 from app.models import Folder, Settings, Task, TaskList
 from app.schemas.catalog import ListCreate, ListMove, ListOut, ListPatch
 from app.schemas.common import Result
+from app.services import knowledge
 from app.services.ordering import container, key_for
 from app.services.reminders import recompute
 from app.services.tasks import get
@@ -72,6 +73,8 @@ def update_list(id: str, body: ListPatch, db: DB):
         if archived and row.is_inbox:
             raise HTTPException(400, "Inbox cannot be archived")
         row.archived_at = utcnow() if archived else None
+    if "knowledge_scope" in values and values["knowledge_scope"] != row.knowledge_scope:
+        knowledge.scope_changed(db, id)
     for key, value in values.items():
         setattr(row, key, value)
     db.commit()

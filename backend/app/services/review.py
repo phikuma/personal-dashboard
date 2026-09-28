@@ -23,7 +23,7 @@ MAX_DAYS = 366
 FINISHED = ("succeeded", "failed", "cancelled")
 
 
-def build(db, start: date, end: date) -> Review:
+def build(db, start: date, end: date, scopes=None) -> Review:
     """`end` is exclusive, like the calendar."""
     if end <= start or (end - start).days > MAX_DAYS:
         raise HTTPException(422, "日期范围无效")
@@ -34,12 +34,19 @@ def build(db, start: date, end: date) -> Review:
     def day(at):
         return at.astimezone(zone).date()
 
+    allowed = (
+        select(Task.id)
+        .join(TaskList)
+        .where(Task.deleted_at.is_(None), TaskList.deleted_at.is_(None))
+    )
+    if scopes is not None:
+        allowed = allowed.where(TaskList.knowledge_scope.in_(scopes))
     parent = aliased(Task)
     tasks = (
         select(Task, TaskList.name, TaskList.is_inbox, parent.title)
         .join(TaskList, Task.list_id == TaskList.id)
         .outerjoin(parent, Task.parent_id == parent.id)
-        .where(Task.deleted_at.is_(None))
+        .where(Task.deleted_at.is_(None), *([Task.id.in_(allowed)] if scopes is not None else []))
     )
 
     def item(kind, task, list_name, is_inbox, parent_title, at):
@@ -49,7 +56,11 @@ def build(db, start: date, end: date) -> Review:
             title=task.title,
             list_id=task.list_id,
             list_name="收集箱" if is_inbox else list_name,
-            parent_title=parent_title,
+            parent_title=parent_title
+            if scopes is None
+            or task.parent_id is None
+            or db.scalar(allowed.where(Task.id == task.parent_id))
+            else None,
             at=at,
         )
 
@@ -78,7 +89,10 @@ def build(db, start: date, end: date) -> Review:
         day(at)
         for at in db.scalars(
             select(Task.created_at).where(
-                Task.deleted_at.is_(None), Task.created_at >= lo, Task.created_at < hi
+                Task.deleted_at.is_(None),
+                Task.created_at >= lo,
+                Task.created_at < hi,
+                *([Task.id.in_(allowed)] if scopes is not None else []),
             )
         )
     )
@@ -89,6 +103,7 @@ def build(db, start: date, end: date) -> Review:
         .outerjoin(Task, FocusSession.task_id == Task.id)
         .where(
             FocusSession.status == "completed",
+            *([FocusSession.task_id.in_(allowed)] if scopes is not None else []),
             FocusSession.started_at >= lo,
             FocusSession.started_at < hi,
         )
@@ -104,6 +119,7 @@ def build(db, start: date, end: date) -> Review:
         .join(Task, AgentRun.task_id == Task.id)
         .where(
             AgentRun.status.in_(FINISHED),
+            *([AgentRun.task_id.in_(allowed)] if scopes is not None else []),
             AgentRun.finished_at >= lo,
             AgentRun.finished_at < hi,
         )

@@ -175,5 +175,7 @@ def test_result_union_openapi(client):
     assert schema["AgentRunOut"]["properties"]["result"]["anyOf"] == [
         {"$ref": "#/components/schemas/TriageResult"},
         {"$ref": "#/components/schemas/ExecuteResult"},
+        {"$ref": "#/components/schemas/KnowledgeResult"},
+        {"$ref": "#/components/schemas/ReportResult"},
         {"type": "null"},
     ]

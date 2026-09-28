@@ -41,6 +41,21 @@ class ExecuteResult(Output):
     next_steps: list[str]
 
 
+class KnowledgeResult(Output):
+    model_config = ConfigDict(extra="forbid")
+    summary: str
+    tasks_processed: int
+    entities: int
+    topics: int
+    changed_topics: int
+
+
+class ReportResult(Output):
+    model_config = ConfigDict(extra="forbid")
+    summary: str
+    report_id: str
+
+
 class AgentExecuteIn(Input):
     message: str | None = None
 
@@ -71,13 +86,21 @@ class RunDiff(Output):
     truncated: bool
 
 
+class KnowledgeProgress(Output):
+    stage: Literal["extract", "merge", "assign", "summarize"]
+    done: int
+    total: int
+
+
 class AgentRunOut(EntityOut):
-    task_id: str
-    task_title: str
-    kind: Literal["triage", "execute", "followup", "scheduled"]
+    # Library-wide runs (`knowledge`, `report`) have no task.
+    task_id: str | None
+    task_title: str | None
+    kind: Literal["triage", "execute", "followup", "scheduled", "knowledge", "report"]
     status: RunStatus
     prompt: str
-    result: TriageResult | ExecuteResult | None
+    result: TriageResult | ExecuteResult | KnowledgeResult | ReportResult | None
+    progress: KnowledgeProgress | None = None
     message: str | None
     occurrence: str | None
     thread_id: str | None

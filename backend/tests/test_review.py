@@ -1,6 +1,7 @@
 from datetime import UTC, datetime
 
 import pytest
+from sqlalchemy import update
 
 from app.models import AgentRun, FocusSession, Task
 
@@ -45,6 +46,10 @@ def test_review_groups_closed_tasks_by_local_day(api, factory):
     before = api.task("上周的")
     api.patch(f"/tasks/{before['id']}", status="done")
     stamp(factory, before["id"], completed_at=datetime(2026, 9, 27, 15, tzinfo=UTC))
+
+    with factory() as db:
+        db.execute(update(Task).values(created_at=NOW))
+        db.commit()
 
     review = week(api)
     assert [day["date"] for day in review["days"]][::6] == ["2026-09-28", "2026-10-04"]

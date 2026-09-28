@@ -26,7 +26,7 @@ def runtime(db):
 def serialize(db, run):
     return AgentRunOut(
         **{column.name: getattr(run, column.name) for column in AgentRun.__table__.columns},
-        task_title=get(db, Task, run.task_id, active=False).title,
+        task_title=get(db, Task, run.task_id, active=False).title if run.task_id else None,
     )
 
 
@@ -58,6 +58,9 @@ def cancel(db, id):
     ).rowcount
     if changed:
         run = db.get(AgentRun, id)
+        if run.task_id is None:
+            db.commit()
+            return serialize(db, run)
         state = None
         # A skipped scheduled occurrence just clears the state; the series stays where it is.
         if run.kind not in ("triage", "scheduled"):
@@ -164,3 +167,18 @@ def request_login(db):
     row.login_url = row.login_code = row.login_error = None
     db.commit()
     return status(db)
+
+
+def enqueue_library(db, kind, message="refresh", start=None):
+    occurrence = None
+    if kind == "report":
+        occurrence = (start - timedelta(days=start.weekday())).isoformat()
+    run = AgentRun(kind=kind, message=message, occurrence=occurrence)
+    db.add(run)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        label = "知识层" if kind == "knowledge" else "本周同类周报"
+        raise HTTPException(409, f"{label}已有正在进行的运行") from exc
+    return serialize(db, run)

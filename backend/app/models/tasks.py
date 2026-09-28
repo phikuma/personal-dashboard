@@ -46,6 +46,7 @@ class Task(Entity, Base):
     completed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     assignee: Mapped[str] = mapped_column(default="me")
     agent_state: Mapped[str | None]
+    knowledge_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     codex_thread_id: Mapped[str | None]
     estimated_pomos: Mapped[int | None]
     deleted_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), index=True)

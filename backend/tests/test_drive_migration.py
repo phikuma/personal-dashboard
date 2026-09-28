@@ -17,6 +17,7 @@ def test_drive_migration_constraints_and_downgrade(tmp_path, monkeypatch):
     migration = AlembicConfig("alembic.ini")
     command.upgrade(migration, "b23c5a8fece6")
     command.upgrade(migration, "c71d92e4af08")
+    command.upgrade(migration, "head")
     engine = make_engine(url)
     try:
         indexes = {index["name"]: index for index in inspect(engine).get_indexes("files")}

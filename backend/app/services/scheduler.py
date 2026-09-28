@@ -1,12 +1,14 @@
 import logging
 from datetime import timedelta
+from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.background import BackgroundScheduler
+from fastapi import HTTPException
 from sqlalchemy import delete, select
 
 from app.core.types import utcnow
 from app.models import Reminder, Settings, Task, TaskList
-from app.services import agent, bark, drive
+from app.services import agent, bark, drive, knowledge
 
 logger = logging.getLogger(__name__)
 
@@ -95,5 +97,39 @@ def start_scheduler(session_factory, config):
         max_instances=1,
         coalesce=True,
     )
+    scheduler.add_job(
+        knowledge_tick,
+        "interval",
+        seconds=60,
+        args=[session_factory],
+        max_instances=1,
+        coalesce=True,
+    )
     scheduler.start()
     return scheduler
+
+
+def knowledge_tick(session_factory, now=None):
+    now = now or utcnow()
+    with session_factory() as db:
+        settings = db.get(Settings, 1)
+        if settings is None:
+            return
+        local = now.astimezone(ZoneInfo(settings.timezone))
+        if (local.hour, local.minute) != (3, 30):
+            return
+        if not db.scalar(select(knowledge.Topic.id)) or not knowledge.pending(db):
+            return
+        recent = db.scalar(
+            select(knowledge.AgentRun.id).where(
+                knowledge.AgentRun.kind == "knowledge",
+                knowledge.AgentRun.created_at >= now - timedelta(minutes=1),
+            )
+        )
+        if recent:
+            return
+        try:
+            agent.enqueue_library(db, "knowledge", "incremental")
+        except HTTPException as exc:
+            if exc.status_code != 409:
+                raise

@@ -237,3 +237,115 @@ def scheduled_prompt(
         "现在开始执行，最终回答须符合输出 schema。",
     ]
     return "\n".join(lines)
+
+
+KINDS = ["project", "system", "org", "person", "topic"]
+
+
+def obj(props, required=None):
+    return {
+        "type": "object",
+        "properties": props,
+        "required": required or list(props),
+        "additionalProperties": False,
+    }
+
+
+def arr(item):
+    return {"type": "array", "items": item}
+
+
+S = {"type": "string"}
+
+EXTRACT_SCHEMA = obj(
+    {
+        "tasks": arr(
+            obj(
+                {
+                    "id": S,
+                    "entities": arr(obj({"name": S, "kind": {"type": "string", "enum": KINDS}})),
+                }
+            )
+        )
+    }
+)
+
+MERGE_SCHEMA = obj(
+    {
+        "entities": arr(
+            obj({"name": S, "kind": {"type": "string", "enum": KINDS}, "aliases": arr(S)})
+        ),
+        "topics": arr(obj({"name": S, "description": S, "entities": arr(S)})),
+    }
+)
+
+STORY_SCHEMA = obj(
+    {
+        "summary": S,
+        "timeline": arr(obj({"date": S, "event": S})),
+        "status": S,
+        "open_items": arr(S),
+        "unrelated": arr(obj({"id": S, "reason": S})),
+    }
+)
+
+KNOWLEDGE_INSTRUCTIONS = """你在为一个个人待办系统构建「知识层」：把零散的任务按实体和主题串起来。任务大多是工作事项，也有少量个人事务。只根据给出的内容判断，不要联网，不要读写文件，直接给出结构化结果。"""
+
+EXTRACT_PROMPT = """下面是一批任务（JSON，每行一条）。为每条任务抽取 0～5 个有意义的实体：
+- project：具体的项目、产品（如某个产品、某个上线项目）
+- system：系统、平台、工具、报表、接口（如 CRM、数据平台、某个内部报表）
+- org：机构、公司、部门（托管行、交易所、监管机构、外部供应商）
+- person：明确是人的名字或称呼
+- topic：反复出现的业务主题（如季度报告、税务、审计、招聘）
+
+规则：
+- 用规范写法：同一个东西统一成最常见、最清楚的名字（例如用常用简称，而不是冗长的完整名称；英文缩写保持大写）。
+- 不要泛泛的词：邮件、会议、问题、需求、测试、文件、周报这类单独出现时不算实体。
+- 宁缺毋滥：拿不准的不要写。每条任务都要出现在输出里，没有实体就给空数组。
+
+已经在别的批次里出现过的实体名（尽量复用这些写法）：
+{vocab}
+
+任务：
+{tasks}"""
+
+
+def topic_range(tasks: int) -> tuple[int, int]:
+    """How many topics to ask for: about one per 30-60 tasks, 3 to 40."""
+    return max(3, min(20, tasks // 60)), max(5, min(40, tasks // 30))
+
+
+MERGE_PROMPT = """下面是从 {n} 条任务里抽出的全部实体：名称、类型、出现次数、几条示例任务标题。请做两件事：
+
+1. 合并同义实体：同一个东西的不同写法合成一个，给出规范名称和别名列表（别名必须来自下面的名称原文）。类型以最合适的为准。只出现一次、且不重要的实体可以丢弃（不要出现在输出里）。
+2. 归纳主题：主题是一条持续一段时间的工作线或生活线（例如「新系统上线」「年度审计」「搬家」），由若干规范实体定义。给出 {low}～{high} 个主题，每个一句话描述，并列出定义它的实体（用规范名称）。主题之间可以共享实体。
+
+实体（名称｜类型｜次数｜示例）：
+{entities}"""
+
+STORY_PROMPT = """主题「{name}」：{description}
+下面是按时间排列的相关任务（JSON，每行一条）。请写出这条线的来龙去脉：
+- summary：3～5 句话，起因、经过、现在的状态
+- timeline：5～12 个关键节点（日期 + 事件）
+- status：一句话现状
+- open_items：还没做完的事（来自未完成任务）
+- unrelated：明显和这个主题无关、被误归进来的任务（id + 理由）；没有就空数组
+- 除 unrelated 外，所有文字都用任务标题（可以简写）来指代任务，不要写任务 id。
+
+任务：
+{tasks}"""
+
+VERIFY_PROMPT = """主题「{name}」：{description}
+当前摘要：{summary}
+下面是召回的候选任务。逐条核验它是否属于这条主题：
+- 只有这条任务明显是这条工作线里的一步，才归入；只是都涉及同一个大类（比如都和同一个常用系统、同一类业务有关）不算。
+- 拿不准或不属于，就剔除。每条任务都要出现在输出里，keep 表示留下，并用 reason 写明理由。
+任务：
+{tasks}"""
+VERIFY_SCHEMA = obj({"tasks": arr(obj({"id": S, "keep": {"type": "boolean"}, "reason": S}))})
+REPORT_SCHEMA = obj({"summary": S, "markdown": S})
+REPORT_TEMPLATES = {
+    "personal": "# 个人回顾\n\n## 本周做了什么\n\n## 卡在哪\n\n## 下周打算",
+    "work": "# 工作周报\n\n## 按主题（项目）分组的进展\n\n## 风险与需要协调的事\n\n## 下周计划\n\n措辞正式，可直接提交。",
+}
+REPORT_INSTRUCTIONS = "只依据提供的数据撰写中文周报，不要调用工具或读写文件，不虚构进展。遵循模板；对照上期计划，说明已完成与未完成。"

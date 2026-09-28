@@ -1,4 +1,4 @@
-from sqlalchemy import CheckConstraint
+from sqlalchemy import CheckConstraint, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
@@ -16,3 +16,5 @@ class Settings(Timestamps, Base):
     pomo_long_break_minutes: Mapped[int] = mapped_column(default=15)
     pomo_long_break_interval: Mapped[int] = mapped_column(default=4)
     pomo_auto_start_next: Mapped[bool] = mapped_column(default=False)
+    report_template_personal: Mapped[str | None] = mapped_column(Text)
+    report_template_work: Mapped[str | None] = mapped_column(Text)

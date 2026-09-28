@@ -11,7 +11,24 @@ from app.models.common import Entity, Timestamps
 class AgentRun(Entity, Base):
     __tablename__ = "agent_runs"
     __table_args__ = (
-        CheckConstraint("kind IN ('triage', 'execute', 'followup', 'scheduled')"),
+        Index(
+            "uq_agent_runs_active_knowledge",
+            "kind",
+            unique=True,
+            sqlite_where=text(
+                "kind = 'knowledge' AND status IN ('queued','running','waiting_auth')"
+            ),
+        ),
+        Index(
+            "uq_agent_runs_active_report",
+            "message",
+            "occurrence",
+            unique=True,
+            sqlite_where=text("kind = 'report' AND status IN ('queued','running','waiting_auth')"),
+        ),
+        CheckConstraint(
+            "kind IN ('triage', 'execute', 'followup', 'scheduled', 'knowledge', 'report')"
+        ),
         CheckConstraint(
             "status IN ('queued', 'running', 'waiting_auth', 'succeeded', 'failed', 'cancelled')"
         ),
@@ -30,12 +47,15 @@ class AgentRun(Entity, Base):
             sqlite_where=text("status IN ('queued', 'running', 'waiting_auth')"),
         ),
     )
-    task_id: Mapped[str] = mapped_column(ForeignKey("tasks.id", ondelete="CASCADE"), index=True)
+    task_id: Mapped[str | None] = mapped_column(
+        ForeignKey("tasks.id", ondelete="CASCADE"), index=True
+    )
     kind: Mapped[str] = mapped_column(default="triage")
     status: Mapped[str] = mapped_column(default="queued")
     prompt: Mapped[str] = mapped_column(Text, default="")
     message: Mapped[str | None] = mapped_column(Text)
     occurrence: Mapped[str | None]
+    progress: Mapped[dict | None] = mapped_column(JSON)
     result: Mapped[dict | None] = mapped_column(JSON)
     thread_id: Mapped[str | None]
     error: Mapped[str | None] = mapped_column(Text)

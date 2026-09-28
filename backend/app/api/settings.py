@@ -3,6 +3,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from app.api.deps import DB
 from app.models import Settings
+from app.runner.prompts import REPORT_TEMPLATES
 from app.schemas.common import Result
 from app.schemas.settings import SettingsOut, SettingsPatch
 from app.services import bark
@@ -13,7 +14,7 @@ router = APIRouter(prefix="/settings", tags=["settings"])
 
 @router.get("", response_model=SettingsOut)
 def get_settings(db: DB):
-    return db.get(Settings, 1)
+    return effective(db.get(Settings, 1))
 
 
 @router.patch("", response_model=SettingsOut)
@@ -24,7 +25,7 @@ def update_settings(body: SettingsPatch, db: DB):
     if "timezone" in body.model_fields_set:
         recompute_all(db)
     db.commit()
-    return row
+    return effective(row)
 
 
 @router.post("/bark/test", response_model=Result)
@@ -42,3 +43,11 @@ def test_bark(db: DB, request: Request):
     except httpx.HTTPError as exc:
         raise HTTPException(502, "Bark request failed") from exc
     return Result()
+
+
+def effective(row):
+    values = {c.name: getattr(row, c.name) for c in Settings.__table__.columns}
+    for kind, default in REPORT_TEMPLATES.items():
+        key = f"report_template_{kind}"
+        values[key] = values[key] if values[key] is not None else default
+    return values

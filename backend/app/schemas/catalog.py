@@ -23,6 +23,7 @@ class ListCreate(FolderCreate):
     color: str | None = None
     folder_id: str | None = None
     view_mode: Literal["list", "kanban"] = "list"
+    knowledge_scope: Literal["work", "personal", "excluded"] = "work"
 
 
 class ListPatch(Input):
@@ -32,6 +33,9 @@ class ListPatch(Input):
         None, json_schema_extra={"nonnullable": True}
     )
     archived: bool | None = Field(None, json_schema_extra={"nonnullable": True})
+    knowledge_scope: Literal["work", "personal", "excluded"] | None = Field(
+        None, json_schema_extra={"nonnullable": True}
+    )
 
 
 class ListMove(Move):
@@ -43,6 +47,8 @@ class ListOut(FolderOut):
     color: str | None
     is_inbox: bool
     view_mode: Literal["list", "kanban"]
+    # What the library-wide agent may read (§9.11); the inbox defaults to personal.
+    knowledge_scope: Literal["work", "personal", "excluded"] = "work"
     archived_at: datetime | None
     deleted_at: datetime | None
     open_count: int = 0

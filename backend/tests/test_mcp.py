@@ -57,3 +57,37 @@ def test_mcp_mount(client):
     )
     assert response.status_code == 200
     assert response.json()["result"]["serverInfo"]["name"] == "todo"
+
+
+def test_knowledge_tools_and_search_filters(api, factory):
+    from datetime import UTC, datetime
+
+    from app.models import Task, TaskCompletion
+    from tests.test_knowledge import topic
+
+    tools = TodoTools(factory)
+    work = api.post("/lists", name="工作")
+    hidden = api.post("/lists", name="秘密", knowledge_scope="excluded")
+    first = api.task("完成事项", list_id=work["id"])
+    repeat = api.task("重复事项", list_id=work["id"])
+    secret = api.task("秘密哨兵", list_id=hidden["id"])
+    with factory() as db:
+        at = datetime(2026, 9, 28, 18, tzinfo=UTC)  # Sept 29 local
+        row = db.get(Task, first["id"])
+        row.status, row.completed_at = "done", at
+        db.add(TaskCompletion(task_id=repeat["id"], occurrence=at.date(), completed_at=at))
+        tp = topic(db, "项目", [first["id"], secret["id"]])
+        db.commit()
+        tid = tp.id
+    assert tools.search_tasks(status="done", list_name="工作")[0]["id"] == first["id"]
+    assert tools.search_tasks(completed_start="2026-09-28", completed_end="2026-09-29") == []
+    assert {
+        t["id"]
+        for t in tools.search_tasks(completed_start="2026-09-29", completed_end="2026-09-30")
+    } == {first["id"], repeat["id"]}
+    assert tools.list_topics()[0]["id"] == tid
+    assert len(tools.get_topic(tid)["tasks"]) == 1
+    assert "秘密哨兵" not in str(tools.review("2026-09-28", "2026-10-05"))
+    assert "秘密哨兵" not in str(tools.search_tasks(include_done=True))
+    with pytest.raises(HTTPException):
+        tools.get_task(secret["id"])
