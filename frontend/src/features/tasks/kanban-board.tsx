@@ -157,26 +157,29 @@ type ColumnProps = {
 }
 
 function KanbanColumn({ listId, column, taskIds, tasksById, doneTasks, selectedId, onSelect }: ColumnProps) {
-  const sortable = useSortable({
+  const { setNodeRef, setActivatorNodeRef, attributes, listeners, transform, transition, isDragging } = useSortable({
     id: columnKey(column.id),
     data: { type: "column" } satisfies DragData,
     disabled: column.id === NONE,
   })
-  const body = useDroppable({ id: bodyKey(column.id), data: { type: "body", columnId: column.id } satisfies DragData })
+  const { setNodeRef: setBodyRef } = useDroppable({
+    id: bodyKey(column.id),
+    data: { type: "body", columnId: column.id } satisfies DragData,
+  })
 
   return (
     <div
-      ref={sortable.setNodeRef}
-      style={{ transform: CSS.Translate.toString(sortable.transform), transition: sortable.transition }}
+      ref={setNodeRef}
+      style={{ transform: CSS.Translate.toString(transform), transition }}
       className={cn(
         "flex max-h-full w-[85vw] shrink-0 snap-center flex-col rounded-xl bg-muted/60 sm:w-72",
-        sortable.isDragging && "opacity-40",
+        isDragging && "opacity-40",
       )}
     >
       <div
-        ref={sortable.setActivatorNodeRef}
-        {...sortable.attributes}
-        {...sortable.listeners}
+        ref={setActivatorNodeRef}
+        {...attributes}
+        {...listeners}
         className="group/column flex h-10 shrink-0 items-center gap-2 px-3 outline-none"
       >
         <span className="truncate text-sm font-medium">{column.section?.name ?? "未分组"}</span>
@@ -189,7 +192,7 @@ function KanbanColumn({ listId, column, taskIds, tasksById, doneTasks, selectedI
         )}
       </div>
       <ColumnQuickAdd listId={listId} sectionId={column.section?.id ?? null} />
-      <div ref={body.setNodeRef} className="flex min-h-16 flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2">
+      <div ref={setBodyRef} className="flex min-h-16 flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2">
         <SortableContext items={taskIds} strategy={verticalListSortingStrategy}>
           {taskIds.map((id) => {
             const task = tasksById.get(id)
