@@ -97,13 +97,12 @@ data/（见 §6）
 │       ├── routes/
 │       └── stores/
 ├── deploy/
-│   ├── systemd/                  # pd-app.service（M3 加 pd-runner.service）
+│   ├── systemd/                  # pd-app.service、pd-runner.service
 │   ├── deploy.sh                 # 拉代码、迁移、构建前端、重启服务
 │   ├── app.env.example           # /etc/pd/app.env 模板
 │   ├── cloudflared/              # tunnel ingress 示例
 │   ├── litestream.example.yml    # SQLite → R2 备份
-│   ├── codex/config.toml         # runner 使用的 Codex 配置模板（M3）
-│   └── agent-home/               # agent 家的初始内容（M3）
+│   └── agent-home/               # agent 家的初始内容（AGENTS.md、.gitignore）
 └── docs/
     ├── ARCHITECTURE.md
     ├── deploy.md                 # 首次上线与日常发布手册
@@ -142,7 +141,7 @@ data/（见 §6）
 ### 服务器上需要安装
 
 - uv、node + npm（构建前端）
-- Codex CLI、bubblewrap（Codex 沙箱）
+- bubblewrap（Codex 沙箱；Codex 本身随 Python SDK 安装）
 - git、ripgrep、pandoc（给 agent 用）
 
 ## 6. 部署
@@ -433,14 +432,15 @@ agent/                    git 仓库
 
 ### 9.7 Codex 配置
 
-`CODEX_HOME=data/codex`，配置模板在 `deploy/codex/config.toml`：
+Codex Python SDK（`openai-codex`）自带 Codex 程序，服务器上不需要另装 Codex CLI。runner 启动一个 app-server，登录凭据放在 `PD_CODEX_HOME`（生产环境为 `data/codex`）。配置全部由 runner 在代码里传入，不维护 config.toml 模板：
 
-- `approval_policy = "never"`：不需要审批，越界的操作直接失败，由 agent 自己换办法。
-- `sandbox_mode = "workspace-write"`，额外可写目录为 `agent/`、`agent-env/`。
-- 命令默认不联网，调研用 Codex 自带的网页搜索；需要 `pip install`、`git clone` 时再打开命令的网络。
-- 注册 todo MCP server：streamable HTTP，地址 `http://127.0.0.1:8000/mcp`。
-
-具体键名以所用 Codex 版本的文档为准。
+- **启动 app-server 时**（`CodexConfig`）：
+  - `config_overrides` 注册 todo MCP server：`mcp_servers.todo.url="http://127.0.0.1:8000/mcp/"`，并设 `default_tools_approval_mode="approve"`。不设这一项，无人值守模式下每次 MCP 调用都会因为需要审批而失败。MCP 必须在这里注册，按 thread 传的 `config` 不会加载 MCP server（已实测）。
+  - 环境变量加 `NO_PROXY=127.0.0.1,localhost`：机器上有 HTTP 代理时，Codex 连本机地址也会走代理，返回 502（已实测）。
+- **每个 thread**：`approval_mode=deny_all`（不审批，越界的操作直接失败，由 agent 自己换办法），`cwd` 为任务工作区。
+  - 分析（triage）：`sandbox=read_only`，只读不写。
+  - 执行（M4）：`sandbox=workspace_write`，可写目录为 `agent/`、`agent-env/`；命令默认不联网，调研用 Codex 自带的网页搜索。
+- **每个 turn**：分析用 `output_schema` 约束输出（schema 和提示词在 `backend/app/runner/prompts.py`）。
 
 Codex 沙箱依赖 bubblewrap 和非特权 user namespace。KVM 虚拟化的 VPS 一般可用，OpenVZ/LXC 类的可能不行；Ubuntu 23.10 以后默认用 AppArmor 限制这个功能，可能需要额外配置。条件不满足时 Codex 启动会给出警告。
 
@@ -493,13 +493,13 @@ runner 只通过 `codex_adapter.py` 使用 Codex：启动/恢复 thread、运行
 
 ### M3：Agent 分析筛选
 
-- [ ] 在 VPS 上确认 Codex 沙箱可用
-- [ ] runner 进程、Codex 适配层、`agent_runs` 队列
-- [ ] todo MCP server
-- [ ] triage 与建议卡片
-- [ ] 「指派给 agent」看板（按 `agent_state` 分列）
-- [ ] 运行事件 SSE、运行记录查看器（MVP：最终回复 + 可折叠的原始日志）
-- [ ] 登录态运维：`waiting_auth`、Bark 告警、重新登录按钮
+- [ ] 在 VPS 上确认 Codex 沙箱可用（本机 macOS 已跑通只读分析）
+- [x] runner 进程、Codex 适配层、`agent_runs` 队列
+- [x] todo MCP server
+- [x] triage 与建议卡片
+- [x] 「指派给 agent」看板（按 `agent_state` 分列）
+- [x] 运行事件 SSE、运行记录查看器
+- [x] 登录态运维：`waiting_auth`、Bark 告警、重新登录按钮（真实的设备码登录流程尚未实测）
 
 ### M4：Agent 执行 + 待办增强
 

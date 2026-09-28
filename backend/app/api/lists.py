@@ -17,7 +17,12 @@ def list_out(db, row):
     count = db.scalar(
         select(func.count())
         .select_from(Task)
-        .where(Task.list_id == row.id, Task.deleted_at.is_(None), Task.status == "open")
+        .where(
+            Task.list_id == row.id,
+            Task.deleted_at.is_(None),
+            Task.status == "open",
+            Task.parent_id.is_(None),
+        )
     )
     return ListOut.model_validate(row).model_copy(update={"open_count": count})
 
@@ -27,7 +32,7 @@ def get_lists(db: DB, archived: bool = False):
     counts = dict(
         db.execute(
             select(Task.list_id, func.count())
-            .where(Task.deleted_at.is_(None), Task.status == "open")
+            .where(Task.deleted_at.is_(None), Task.status == "open", Task.parent_id.is_(None))
             .group_by(Task.list_id)
         ).all()
     )

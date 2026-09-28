@@ -4,6 +4,125 @@
  */
 
 export interface paths {
+    "/api/v1/tasks/{id}/agent/triage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Triage Task */
+        post: operations["triage_task"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Agent Runs */
+        get: operations["get_agent_runs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent/runs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Agent Run */
+        get: operations["get_agent_run"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent/runs/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel Agent Run */
+        post: operations["cancel_agent_run"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Agent Status */
+        get: operations["get_agent_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Login Agent */
+        post: operations["login_agent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent/runs/{id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Agent Events */
+        get: operations["get_agent_events"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/settings": {
         parameters: {
             query?: never;
@@ -479,6 +598,81 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AgentRunOut */
+        AgentRunOut: {
+            /** Id */
+            id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Task Id */
+            task_id: string;
+            /** Task Title */
+            task_title: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "triage" | "execute" | "followup" | "scheduled";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "waiting_auth" | "succeeded" | "failed" | "cancelled";
+            /** Prompt */
+            prompt: string;
+            result: components["schemas"]["TriageResult"] | null;
+            /** Thread Id */
+            thread_id: string | null;
+            /** Error */
+            error: string | null;
+            /** Cancel Requested */
+            cancel_requested: boolean;
+            /** Commit Before */
+            commit_before: string | null;
+            /** Commit After */
+            commit_after: string | null;
+            /** Started At */
+            started_at: string | null;
+            /** Finished At */
+            finished_at: string | null;
+        };
+        /** AgentStatus */
+        AgentStatus: {
+            /** Runner Online */
+            runner_online: boolean;
+            /** Heartbeat At */
+            heartbeat_at: string | null;
+            /**
+             * Auth State
+             * @enum {string}
+             */
+            auth_state: "unknown" | "ok" | "waiting_auth";
+            /** Account Email */
+            account_email: string | null;
+            /**
+             * Login State
+             * @enum {string}
+             */
+            login_state: "idle" | "requested" | "waiting_user" | "succeeded" | "failed";
+            /** Login Url */
+            login_url: string | null;
+            /** Login Code */
+            login_code: string | null;
+            /** Login Error */
+            login_error: string | null;
+            /** Queued */
+            queued: number;
+            /** Running */
+            running: number;
+        };
         /** Counts */
         Counts: {
             /** Inbox */
@@ -489,6 +683,17 @@ export interface components {
             tomorrow: number;
             /** Next7 */
             next7: number;
+            /** Agent */
+            agent: number;
+        };
+        /** Duplicate */
+        Duplicate: {
+            /** Task Id */
+            task_id: string;
+            /** Title */
+            title: string;
+            /** Reason */
+            reason: string;
         };
         /** FocusSessionOut */
         FocusSessionOut: {
@@ -910,7 +1115,7 @@ export interface components {
              */
             assignee?: "me" | "agent";
             /** Agent State */
-            agent_state?: string | null;
+            agent_state?: ("triaging" | "awaiting_decision" | "executing" | "awaiting_review") | null;
             /** Codex Thread Id */
             codex_thread_id?: string | null;
         };
@@ -990,7 +1195,7 @@ export interface components {
              */
             assignee: "me" | "agent";
             /** Agent State */
-            agent_state: string | null;
+            agent_state: ("triaging" | "awaiting_decision" | "executing" | "awaiting_review") | null;
             /** Codex Thread Id */
             codex_thread_id: string | null;
             /** Estimated Pomos */
@@ -1047,9 +1252,38 @@ export interface components {
             /** Assignee */
             assignee?: ("me" | "agent") | null;
             /** Agent State */
-            agent_state?: string | null;
+            agent_state?: ("triaging" | "awaiting_decision" | "executing" | "awaiting_review") | null;
             /** Codex Thread Id */
             codex_thread_id?: string | null;
+        };
+        /** TriageResult */
+        TriageResult: {
+            /** Summary */
+            summary: string;
+            /**
+             * Verdict
+             * @enum {string}
+             */
+            verdict: "actionable" | "needs_decision" | "needs_info" | "merge_or_drop";
+            /** Duplicates */
+            duplicates: components["schemas"]["Duplicate"][];
+            /**
+             * Priority
+             * @enum {integer}
+             */
+            priority: 0 | 1 | 3 | 5;
+            /** Suggested Due */
+            suggested_due: string | null;
+            /** Tags */
+            tags: string[];
+            /** Subtasks */
+            subtasks: string[];
+            /** Agent Can Do */
+            agent_can_do: string[];
+            /** Questions */
+            questions: string[];
+            /** Notes */
+            notes: string;
         };
         /** ValidationError */
         ValidationError: {
@@ -1073,6 +1307,202 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    triage_task: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentRunOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_agent_runs: {
+        parameters: {
+            query?: {
+                task_id?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentRunOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_agent_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentRunOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_agent_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentRunOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_agent_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentStatus"];
+                };
+            };
+        };
+    };
+    login_agent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentStatus"];
+                };
+            };
+        };
+    };
+    get_agent_events: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_settings: {
         parameters: {
             query?: never;
@@ -1832,7 +2262,7 @@ export interface operations {
         parameters: {
             query?: {
                 list_id?: string | null;
-                view?: ("inbox" | "today" | "tomorrow" | "next7" | "completed" | "trash") | null;
+                view?: ("inbox" | "today" | "tomorrow" | "next7" | "completed" | "trash" | "agent") | null;
                 tag_id?: string | null;
                 q?: string | null;
                 status?: "open" | "done" | "all";

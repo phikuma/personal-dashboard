@@ -1,0 +1,327 @@
+import asyncio
+import json
+import logging
+import time
+from contextlib import suppress
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import select, update
+from sqlalchemy.orm import sessionmaker
+
+from app.core.config import config
+from app.core.db import make_engine
+from app.core.types import utcnow
+from app.models import AgentRun, Settings, Tag, Task, TaskList
+from app.runner.codex_adapter import CodexAdapter, TurnOutcome
+from app.runner.prompts import TRIAGE_INSTRUCTIONS, TRIAGE_SCHEMA, triage_prompt
+from app.runner.workspace import ensure_home
+from app.schemas.agent import TriageResult
+from app.services import bark
+from app.services.agent import runtime
+
+logger = logging.getLogger(__name__)
+
+
+class Runner:
+    def __init__(self, session_factory, config, adapter=None):
+        self.factory, self.config = session_factory, config
+        self.adapter = adapter if adapter is not None else CodexAdapter(config)
+        self.home = config.data_dir / "agent"
+        self.active = {}
+        self.login = None
+        self.checked_at = 0
+
+    async def start(self):
+        with self.factory() as db:
+            for run in db.scalars(select(AgentRun).where(AgentRun.status == "running")):
+                run.status, run.error, run.finished_at = "failed", "runner 重启", utcnow()
+                db.get(Task, run.task_id).agent_state = None
+            row = runtime(db)
+            if row.login_state == "waiting_user":
+                row.login_state, row.login_error = "failed", "runner 重启"
+                row.login_url = row.login_code = None
+            db.commit()
+        self.home = await asyncio.to_thread(ensure_home, self.config.data_dir)
+        await self.adapter.start()
+        await self.check_auth()
+
+    async def close(self):
+        pending = [*self.active.values(), *([self.login] if self.login else [])]
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+        await self.adapter.close()
+
+    async def notify(self, title, body, path):
+        with self.factory() as db:
+            settings = db.get(Settings, 1)
+            url = settings.bark_url if settings else None
+        if url:
+            try:
+                await asyncio.to_thread(
+                    bark.send,
+                    url,
+                    title,
+                    body,
+                    self.config.public_base_url,
+                    group="agent",
+                    path=path,
+                )
+            except Exception:
+                logger.exception("Bark agent notification failed")
+
+    async def set_auth(self, state, email=None):
+        alert = False
+        with self.factory() as db:
+            row = runtime(db)
+            row.auth_state, row.account_email = state, email
+            if state == "waiting_auth":
+                db.execute(
+                    update(AgentRun)
+                    .where(AgentRun.status == "queued")
+                    .values(status="waiting_auth")
+                )
+                if row.auth_alerted_at is None:
+                    row.auth_alerted_at = utcnow()
+                    alert = True
+            elif state == "ok":
+                row.auth_alerted_at = None
+                db.execute(
+                    update(AgentRun)
+                    .where(AgentRun.status == "waiting_auth")
+                    .values(status="queued", finished_at=None, error=None)
+                )
+            db.commit()
+        if alert:
+            await self.notify("Codex 登录失效", "打开设置重新登录", "/settings")
+
+    async def check_auth(self):
+        state, email = await self.adapter.account()
+        await self.set_auth(state, email)
+        self.checked_at = time.monotonic()
+
+    async def device_login(self):
+        handle = None
+        try:
+            # Re-check immediately before the destructive SDK login operation.
+            state, email = await self.adapter.account()
+            if state == "ok":
+                await self.set_auth(state, email)
+            else:
+                handle = await self.adapter.start_device_login()
+                with self.factory() as db:
+                    row = runtime(db)
+                    row.login_state = "waiting_user"
+                    row.login_url, row.login_code = handle.verification_url, handle.user_code
+                    db.commit()
+                completed = await asyncio.wait_for(handle.wait(), 900)
+                if not completed.success:
+                    raise RuntimeError(completed.error or "登录失败")
+                await self.check_auth()
+                with self.factory() as db:
+                    if runtime(db).auth_state != "ok":
+                        raise RuntimeError("登录后账号不可用")
+            with self.factory() as db:
+                row = runtime(db)
+                row.login_state, row.login_error = "succeeded", None
+                row.login_url = row.login_code = None
+                db.commit()
+        except (Exception, asyncio.CancelledError) as exc:
+            if handle:
+                with suppress(Exception):
+                    await handle.cancel()
+            with self.factory() as db:
+                row = runtime(db)
+                row.login_state = "failed"
+                row.login_error = (
+                    "登录超时" if isinstance(exc, TimeoutError) else str(exc) or "登录取消"
+                )
+                row.login_url = row.login_code = None
+                db.commit()
+            if isinstance(exc, asyncio.CancelledError):
+                raise
+            logger.exception("Codex device login failed")
+
+    def claim(self):
+        with self.factory() as db:
+            if runtime(db).auth_state != "ok":
+                db.commit()
+                return None
+            ids = list(
+                db.scalars(
+                    select(AgentRun.id)
+                    .where(AgentRun.status == "queued")
+                    .order_by(AgentRun.created_at, AgentRun.id)
+                )
+            )
+            for id in ids:
+                changed = db.execute(
+                    update(AgentRun)
+                    .where(AgentRun.id == id, AgentRun.status == "queued")
+                    .values(status="running", started_at=utcnow(), finished_at=None)
+                ).rowcount
+                db.commit()
+                if changed:
+                    return id
+            return None
+
+    async def tick(self):
+        with self.factory() as db:
+            row = runtime(db)
+            row.heartbeat_at = utcnow()
+            requested = row.login_state == "requested"
+            if row.auth_state == "waiting_auth":
+                db.execute(
+                    update(AgentRun)
+                    .where(AgentRun.status == "queued")
+                    .values(status="waiting_auth")
+                )
+            db.commit()
+        for task in self.active.values():
+            if task.done() and not task.cancelled() and (error := task.exception()):
+                logger.error("Agent run could not save its outcome", exc_info=error)
+        self.active = {id: task for id, task in self.active.items() if not task.done()}
+        if self.login and self.login.done():
+            self.login = None
+        if requested and self.login is None:
+            self.login = asyncio.create_task(self.device_login())
+        if self.login is None and time.monotonic() - self.checked_at >= 300:
+            await self.check_auth()
+        if self.login is None:
+            for _ in range(self.config.agent_concurrency - len(self.active)):
+                id = self.claim()
+                if id is None:
+                    break
+                self.active[id] = asyncio.create_task(self.execute(id))
+
+    def prepare(self, id):
+        with self.factory() as db:
+            run = db.get(AgentRun, id)
+            task = db.get(Task, run.task_id)
+            if task.deleted_at:
+                raise ValueError("Task is deleted")
+            zone = db.get(Settings, 1).timezone
+            run.prompt = triage_prompt(
+                task,
+                now_local=utcnow().astimezone(ZoneInfo(zone)),
+                timezone=zone,
+                list_name=db.get(TaskList, task.list_id).name,
+                task_tags=[tag.name for tag in task.tags],
+                subtasks=[
+                    (child.title, child.status == "done")
+                    for child in db.scalars(
+                        select(Task)
+                        .where(Task.parent_id == task.id, Task.deleted_at.is_(None))
+                        .order_by(Task.sort_key, Task.id)
+                    )
+                ],
+                all_tags=list(db.scalars(select(Tag.name).order_by(Tag.sort_key))),
+                all_lists=list(
+                    db.scalars(
+                        select(TaskList.name)
+                        .where(TaskList.deleted_at.is_(None), TaskList.archived_at.is_(None))
+                        .order_by(TaskList.sort_key)
+                    )
+                ),
+            )
+            db.commit()
+            return task.id, run.prompt
+
+    def cancelled(self, id):
+        with self.factory() as db:
+            run = db.get(AgentRun, id)
+            return run is None or run.cancel_requested
+
+    async def execute(self, id):
+        try:
+            task_id, prompt = self.prepare(id)
+            cwd = self.home / "tasks" / task_id
+            cwd.mkdir(parents=True, exist_ok=True)
+            path = self.config.data_dir / "runs" / f"{id}.jsonl"
+            with path.open("a", encoding="utf-8") as file:
+
+                def event(data):
+                    # Token deltas are hundreds of lines per run and nothing reads them.
+                    if data["method"].endswith("/delta"):
+                        return
+                    file.write(json.dumps(data, ensure_ascii=False) + "\n")
+                    file.flush()
+
+                try:
+                    outcome = await asyncio.wait_for(
+                        self.adapter.run_turn(
+                            cwd=cwd,
+                            instructions=TRIAGE_INSTRUCTIONS,
+                            prompt=prompt,
+                            schema=TRIAGE_SCHEMA,
+                            on_event=event,
+                            should_cancel=lambda: self.cancelled(id),
+                        ),
+                        self.config.agent_turn_timeout,
+                    )
+                except TimeoutError:
+                    outcome = TurnOutcome(None, "failed", error="超时")
+            await self.finish(id, outcome)
+        except asyncio.CancelledError:
+            await self.finish(id, TurnOutcome(None, "interrupted"))
+            raise
+        except Exception as exc:
+            logger.exception("Agent run %s failed", id)
+            await self.finish(id, TurnOutcome(None, "failed", error=str(exc)))
+
+    async def finish(self, id, outcome):
+        result = None
+        if outcome.status == "completed":
+            try:
+                result = TriageResult.model_validate_json(outcome.final_text)
+            except ValueError:
+                outcome.status, outcome.error = "failed", "输出格式不符合要求"
+        with self.factory() as db:
+            run = db.get(AgentRun, id)
+            if run is None or run.status != "running":
+                return
+            task = db.get(Task, run.task_id)
+            run.thread_id = outcome.thread_id or run.thread_id
+            run.finished_at = utcnow()
+            if run.cancel_requested or outcome.status == "interrupted":
+                run.status, task.agent_state = "cancelled", None
+            elif outcome.status == "unauthorized":
+                run.status, run.error = "waiting_auth", outcome.error
+            elif result is not None:
+                run.status, run.result, run.error = (
+                    "succeeded",
+                    result.model_dump(mode="json"),
+                    None,
+                )
+                task.codex_thread_id = outcome.thread_id
+                task.agent_state = "awaiting_decision"
+            else:
+                run.status, run.error = "failed", outcome.error or "分析失败"
+                task.agent_state = None
+            status, title, task_id = run.status, task.title, task.id
+            db.commit()
+        if status == "waiting_auth":
+            await self.set_auth("waiting_auth")
+        elif status == "succeeded":
+            await self.notify(f"分析完成：{title}", result.summary, f"/tasks/{task_id}")
+
+    async def run(self):
+        try:
+            await self.start()
+            while True:
+                try:
+                    await self.tick()
+                except Exception:
+                    logger.exception("Agent runner tick failed")
+                await asyncio.sleep(2)
+        finally:
+            await self.close()
+
+
+async def main():
+    config.data_dir.mkdir(parents=True, exist_ok=True)
+    engine = make_engine(config.db_url)
+    try:
+        await Runner(sessionmaker(engine, expire_on_commit=False), config).run()
+    finally:
+        engine.dispose()

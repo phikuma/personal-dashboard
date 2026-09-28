@@ -15,7 +15,7 @@ echo "==> frontend"
 (cd frontend && npm ci --no-audit --no-fund && npm run build)
 
 echo "==> restart"
-sudo systemctl restart pd-app
+sudo systemctl restart pd-app pd-runner
 
 for _ in $(seq 1 20); do
   if curl -fsS -o /dev/null http://127.0.0.1:8000/api/v1/views/counts; then

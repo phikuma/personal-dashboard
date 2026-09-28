@@ -1,0 +1,20 @@
+[Unit]
+Description=Personal Dashboard agent runner (Codex)
+After=network-online.target pd-app.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pd
+Group=pd
+WorkingDirectory=/srv/pd/backend
+EnvironmentFile=-/etc/pd/app.env
+ExecStart=/srv/pd/backend/.venv/bin/python -m app.runner
+Restart=on-failure
+RestartSec=5
+# Let a running agent turn be interrupted cleanly on restart.
+KillSignal=SIGINT
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

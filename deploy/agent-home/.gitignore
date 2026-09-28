@@ -1,0 +1,5 @@
+repos/
+worktrees/
+.cache/
+node_modules/
+.venv/

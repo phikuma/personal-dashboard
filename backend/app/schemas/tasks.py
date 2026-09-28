@@ -5,6 +5,7 @@ from pydantic import AfterValidator, AwareDatetime, Field, model_validator
 
 from app.schemas.common import EntityOut, Input, Move, Name, Output, Timezone
 
+AgentState = Literal["triaging", "awaiting_decision", "executing", "awaiting_review"]
 UTCInput = Annotated[AwareDatetime, AfterValidator(lambda value: value.astimezone(UTC))]
 
 
@@ -50,7 +51,7 @@ class TaskPatch(Input):
         None, json_schema_extra={"nonnullable": True}
     )
     assignee: Literal["me", "agent"] | None = Field(None, json_schema_extra={"nonnullable": True})
-    agent_state: str | None = None
+    agent_state: AgentState | None = None
     codex_thread_id: str | None = None
 
 
@@ -89,7 +90,7 @@ class TaskOut(EntityOut):
     sort_key: str
     completed_at: datetime | None
     assignee: Literal["me", "agent"]
-    agent_state: str | None
+    agent_state: AgentState | None
     codex_thread_id: str | None
     estimated_pomos: int | None
     deleted_at: datetime | None
@@ -104,3 +105,4 @@ class Counts(Output):
     today: int
     tomorrow: int
     next7: int
+    agent: int

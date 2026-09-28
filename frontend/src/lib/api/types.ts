@@ -1,6 +1,10 @@
-import type { components } from "./schema"
+import type { components, paths } from "./schema"
 
 type Schemas = components["schemas"]
+
+/** JSON body of an operation's 200 response, e.g. `ResponseOf<paths["/api/v1/x"]["get"]>`. */
+export type ResponseOf<T> = T extends { responses: { 200: { content: { "application/json": infer R } } } } ? R : never
+export type { paths }
 
 export type Task = Schemas["TaskOut"]
 export type TaskCreate = Schemas["TaskCreate"]

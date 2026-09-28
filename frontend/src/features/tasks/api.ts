@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tansta
 import { api, unwrap } from "@/lib/api/client"
 import type { Task, TaskCreate, TaskMove, TaskUpdate } from "@/lib/api/types"
 
-export type SmartView = "inbox" | "today" | "tomorrow" | "next7" | "completed" | "trash"
+export type SmartView = "inbox" | "today" | "tomorrow" | "next7" | "completed" | "trash" | "agent"
 export type TaskStatusFilter = "open" | "done" | "all"
 
 export type TaskScope =

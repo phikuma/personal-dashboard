@@ -143,3 +143,38 @@ def restore(db, task):
     for row in rows:
         row.deleted_at = None
         recompute(row, db.get(Settings, 1).timezone)
+
+
+def create(db, body):
+    values = body.model_dump(exclude_unset=True)
+    placement = {
+        key: values.pop(key) for key in ("list_id", "section_id", "parent_id") if key in values
+    }
+    task = Task(
+        title=body.title,
+        content="",
+        status="open",
+        priority=0,
+        is_all_day=True,
+        repeat_from="due",
+        assignee="me",
+        list_id=inbox(db).id,
+    )
+    relocate(db, task, placement, top=placement.get("parent_id") is None)
+    apply(db, task, values)
+    db.add(task)
+    db.commit()
+    return task
+
+
+def update(db, id, body):
+    task = get(db, Task, id)
+    values = body.model_dump(exclude_unset=True)
+    placement = {
+        key: values.pop(key) for key in ("list_id", "section_id", "parent_id") if key in values
+    }
+    if placement:
+        relocate(db, task, placement, top=True)
+    apply(db, task, values)
+    db.commit()
+    return task

@@ -17,7 +17,8 @@ router = APIRouter(tags=["tasks"])
 def get_tasks(
     db: DB,
     list_id: str | None = None,
-    view: Literal["inbox", "today", "tomorrow", "next7", "completed", "trash"] | None = None,
+    view: Literal["inbox", "today", "tomorrow", "next7", "completed", "trash", "agent"]
+    | None = None,
     tag_id: str | None = None,
     q: str | None = None,
     status: Literal["open", "done", "all"] = "open",
@@ -40,39 +41,12 @@ def get_task(id: str, db: DB):
 
 @router.post("/tasks", response_model=TaskOut, status_code=201)
 def create_task(body: TaskCreate, db: DB):
-    values = body.model_dump(exclude_unset=True)
-    placement = {
-        key: values.pop(key) for key in ("list_id", "section_id", "parent_id") if key in values
-    }
-    task = Task(
-        title=body.title,
-        content="",
-        status="open",
-        priority=0,
-        is_all_day=True,
-        repeat_from="due",
-        assignee="me",
-        list_id=service.inbox(db).id,
-    )
-    service.relocate(db, task, placement, top=placement.get("parent_id") is None)
-    service.apply(db, task, values)
-    db.add(task)
-    db.commit()
-    return service.serialize(db, [task])[0]
+    return service.serialize(db, [service.create(db, body)])[0]
 
 
 @router.patch("/tasks/{id}", response_model=TaskOut)
 def update_task(id: str, body: TaskPatch, db: DB):
-    task = service.get(db, Task, id)
-    values = body.model_dump(exclude_unset=True)
-    placement = {
-        key: values.pop(key) for key in ("list_id", "section_id", "parent_id") if key in values
-    }
-    if placement:
-        service.relocate(db, task, placement, top=True)
-    service.apply(db, task, values)
-    db.commit()
-    return service.serialize(db, [task])[0]
+    return service.serialize(db, [service.update(db, id, body)])[0]
 
 
 @router.post("/tasks/{id}/move", response_model=TaskOut)

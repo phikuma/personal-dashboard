@@ -1,13 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 
 import { api, unwrap } from "@/lib/api/client"
-import type { paths } from "@/lib/api/schema"
+import type { ResponseOf, paths } from "@/lib/api/types"
 
-type Json<T> = T extends { responses: { 200: { content: { "application/json": infer R } } } } ? R : never
-
-export type FocusTimer = Json<paths["/api/v1/focus/timer"]["get"]>
-export type FocusSession = Json<paths["/api/v1/focus/sessions"]["get"]>[number]
-export type FocusStats = Json<paths["/api/v1/focus/stats"]["get"]>
+export type FocusTimer = ResponseOf<paths["/api/v1/focus/timer"]["get"]>
+export type FocusSession = ResponseOf<paths["/api/v1/focus/sessions"]["get"]>[number]
+export type FocusStats = ResponseOf<paths["/api/v1/focus/stats"]["get"]>
 export type FocusMode = FocusTimer["mode"]
 
 const timerKey = ["focus", "timer"] as const

@@ -36,7 +36,13 @@ def test_views_local_midnight_and_counts(api, monkeypatch):
     assert [t["title"] for t in tomorrow] == ["timed tomorrow", "tomorrow", "timed start"]
     next7 = api.get("/tasks", view="next7")
     assert len(next7) == 9
-    assert api.get("/views/counts") == {"inbox": 11, "today": 5, "tomorrow": 3, "next7": 9}
+    assert api.get("/views/counts") == {
+        "inbox": 11,
+        "today": 5,
+        "tomorrow": 3,
+        "next7": 9,
+        "agent": 0,
+    }
     assert len(api.get("/tasks", view="today", q="timed")) == 1
     assert len(api.get("/tasks", view="next7", limit=2)) == 2
 
@@ -60,3 +66,12 @@ def test_dst_day_boundary(api, monkeypatch):
     api.task("tomorrow", is_all_day=False, due_at="2026-03-09T04:00:00Z")
     assert [t["title"] for t in api.get("/tasks", view="today")] == ["today"]
     assert [t["title"] for t in api.get("/tasks", view="tomorrow")] == ["tomorrow"]
+
+
+def test_counts_skip_subtasks_shown_under_their_parent(api):
+    parent = api.task("parent")
+    for title in ("a", "b"):
+        api.task(title, parent_id=parent["id"])
+    assert api.get("/views/counts")["inbox"] == 1
+    inbox = next(item for item in api.get("/lists") if item["is_inbox"])
+    assert inbox["open_count"] == 1

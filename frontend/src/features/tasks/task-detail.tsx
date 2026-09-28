@@ -26,6 +26,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Skeleton } from "@/components/ui/skeleton"
+import { AgentDispatchButton, AgentPanel } from "@/features/agent/agent-panel"
 import { useFocusActions, useFocusStats } from "@/features/focus/api"
 import { formatDuration } from "@/features/focus/use-focus-clock"
 import { useLists } from "@/features/lists/api"
@@ -118,6 +119,7 @@ function DetailBody({ task }: { task: Task }) {
         />
         <DatePicker task={task} onChange={update} disabled={trashed} />
         <div className="ml-auto flex items-center">
+          <AgentDispatchButton task={task} />
           <PriorityMenu value={task.priority} onChange={(priority) => update({ priority })} disabled={trashed} />
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -221,6 +223,7 @@ function DetailBody({ task }: { task: Task }) {
           onSave={(content) => update({ content })}
           className="min-h-16 text-sm leading-relaxed"
         />
+        <AgentPanel task={task} />
         <Subtasks parent={task} disabled={trashed} />
         <TagPicker value={task.tag_ids} onChange={(tag_ids) => update({ tag_ids })} disabled={trashed} />
       </div>

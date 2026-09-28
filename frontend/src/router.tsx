@@ -4,6 +4,7 @@ import { AppLayout } from "@/components/layout/app-layout"
 import { FocusPage } from "@/pages/focus-page"
 import { SettingsPage } from "@/pages/settings-page"
 import {
+  AgentPage,
   CompletedPage,
   DateViewPage,
   InboxPage,
@@ -28,6 +29,7 @@ export const router = createBrowserRouter([
       { path: "completed", element: <CompletedPage /> },
       { path: "trash", element: <TrashPage /> },
       { path: "focus", element: <FocusPage /> },
+      { path: "agent", element: <AgentPage /> },
       { path: "tasks/:taskId", element: <TaskRedirect /> },
       { path: "settings", element: <SettingsPage /> },
       { path: "*", element: <Navigate to="/today" replace /> },

@@ -1,0 +1,101 @@
+from datetime import timedelta
+
+from fastapi import HTTPException
+from sqlalchemy import func, select, update
+from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy.exc import IntegrityError
+
+from app.core.types import utcnow
+from app.models import AgentRun, AgentRuntime, Task
+from app.schemas.agent import AgentRunOut, AgentStatus
+from app.services.tasks import get
+
+FINAL = ("succeeded", "failed", "cancelled")
+
+
+def runtime(db):
+    row = db.get(AgentRuntime, 1)
+    if row is None:
+        # Both processes can initialize the singleton concurrently.
+        db.execute(insert(AgentRuntime).values(id=1).on_conflict_do_nothing())
+        row = db.get(AgentRuntime, 1)
+    return row
+
+
+def serialize(db, run):
+    return AgentRunOut(
+        **{column.name: getattr(run, column.name) for column in AgentRun.__table__.columns},
+        task_title=get(db, Task, run.task_id, active=False).title,
+    )
+
+
+def enqueue(db, task_id):
+    task = get(db, Task, task_id, active=False)
+    if task.deleted_at:
+        raise HTTPException(400, "Task is deleted")
+    run = AgentRun(task_id=task.id)
+    db.add(run)
+    task.assignee, task.agent_state = "agent", "triaging"
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "Task already has an active run") from exc
+    return serialize(db, run)
+
+
+def cancel(db, id):
+    get(db, AgentRun, id)
+    # Conditional updates also handle a runner claiming the run during this request.
+    changed = db.execute(
+        update(AgentRun)
+        .where(AgentRun.id == id, AgentRun.status.in_(("queued", "waiting_auth")))
+        .values(status="cancelled", finished_at=utcnow(), cancel_requested=True)
+    ).rowcount
+    if changed:
+        run = db.get(AgentRun, id)
+        get(db, Task, run.task_id, active=False).agent_state = None
+    elif not db.execute(
+        update(AgentRun)
+        .where(AgentRun.id == id, AgentRun.status == "running")
+        .values(cancel_requested=True)
+    ).rowcount:
+        raise HTTPException(409, "Run cannot be cancelled")
+    db.commit()
+    return serialize(db, get(db, AgentRun, id))
+
+
+def status(db):
+    row = runtime(db)
+    counts = dict(db.execute(select(AgentRun.status, func.count()).group_by(AgentRun.status)).all())
+    db.commit()
+    return AgentStatus(
+        runner_online=row.heartbeat_at is not None
+        and utcnow() - row.heartbeat_at < timedelta(seconds=30),
+        **{
+            key: getattr(row, key)
+            for key in (
+                "heartbeat_at",
+                "auth_state",
+                "account_email",
+                "login_state",
+                "login_url",
+                "login_code",
+                "login_error",
+            )
+        },
+        queued=counts.get("queued", 0),
+        running=counts.get("running", 0),
+    )
+
+
+def request_login(db):
+    row = runtime(db)
+    if row.auth_state == "ok":
+        raise HTTPException(409, "Codex is already logged in")
+    if row.login_state in ("requested", "waiting_user"):
+        raise HTTPException(409, "Login is already in progress")
+    row.login_state = "requested"
+    row.login_url = row.login_code = row.login_error = None
+    db.commit()
+    return status(db)

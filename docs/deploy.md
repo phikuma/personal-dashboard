@@ -41,14 +41,14 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 sudo mkdir -p /etc/pd
 sudo cp /srv/pd/deploy/app.env.example /etc/pd/app.env
 sudo chown root:pd /etc/pd/app.env && sudo chmod 640 /etc/pd/app.env
-sudo nano /etc/pd/app.env           # 填 PD_PUBLIC_BASE_URL
+sudo nano /etc/pd/app.env           # 填 PD_PUBLIC_BASE_URL；PD_CODEX_HOME 保持默认即可
 
-sudo cp /srv/pd/deploy/systemd/pd-app.service /etc/systemd/system/
+sudo cp /srv/pd/deploy/systemd/pd-app.service /srv/pd/deploy/systemd/pd-runner.service /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable pd-app
+sudo systemctl enable pd-app pd-runner
 
 # 允许 pd 用户在部署脚本里重启服务
-echo 'pd ALL=(root) NOPASSWD: /usr/bin/systemctl restart pd-app' | sudo tee /etc/sudoers.d/pd-deploy
+echo 'pd ALL=(root) NOPASSWD: /usr/bin/systemctl restart pd-app pd-runner' | sudo tee /etc/sudoers.d/pd-deploy
 sudo chmod 440 /etc/sudoers.d/pd-deploy
 ```
 
@@ -83,7 +83,20 @@ sudo -iu pd /srv/pd/deploy/deploy.sh
 
 在应用的「设置」里填 Bark 地址（`https://api.day.app/<你的 key>`），保存后点「测试」，iPhone 应该能收到一条推送。
 
-## 7. 备份（litestream → R2）
+## 7. Agent（Codex 登录）
+
+agent 由 `pd-runner` 服务驱动，它自带 Codex 程序，不需要另外安装 Codex CLI。
+
+1. 打开应用的「设置 → Agent」，确认 runner 显示「在线」。
+2. 第一次使用时 Codex 状态是「未登录」，点「登录 Codex」，页面会显示一个验证链接和验证码。
+3. 在任意能访问 OpenAI 的设备上打开链接、输入验证码，用你的 ChatGPT 账号完成授权。
+4. 页面显示「已登录」后，就可以在任务详情里点「派给 Agent」了。
+
+登录凭据保存在 `PD_CODEX_HOME`（默认 `/srv/pd/data/codex`）。**不要从其他机器复制 `auth.json` 过来，也不要从备份恢复这个目录**：refresh token 只能用一次，两边共用会互相作废（见 ARCHITECTURE.md §9.8）。以后如果掉线，runner 会通过 Bark 提醒你，回到设置页重新登录即可。
+
+如果服务器配置了 HTTP 代理，runner 已经为 `127.0.0.1` 设置了 `NO_PROXY`，本机的 MCP 请求不会走代理。
+
+## 8. 备份（litestream → R2）
 
 1. 在 Cloudflare R2 建一个 bucket（比如 `pd-backup`），再建一个对这个 bucket 有读写权限的 API token，记下 Access Key ID 和 Secret。
 2. 从 [litestream releases](https://github.com/benbjohnson/litestream/releases) 下载 `.deb` 安装。
@@ -122,3 +135,5 @@ sudo -iu pd /srv/pd/deploy/deploy.sh
 | 浏览器显示 502 / 1033 | `curl 127.0.0.1:8000` 能不能通；cloudflared 的主机名是否指向 `127.0.0.1:8000` |
 | 页面能打开但接口失败，控制台报 CORS | Access 会话过期，刷新页面重新登录 |
 | 收不到提醒 | 设置页「测试」能否收到；`journalctl -u pd-app` 里有没有 `Bark reminder failed` |
+| 设置页显示 runner 离线 | `journalctl -u pd-runner -n 50` |
+| 派给 Agent 后一直排队 | runner 是否在线、Codex 是否已登录（设置 → Agent） |

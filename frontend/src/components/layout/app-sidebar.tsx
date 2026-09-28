@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { NavLink, useLocation } from "react-router"
 import {
+  BotIcon,
   CalendarDaysIcon,
   CheckCheckIcon,
   ChevronRightIcon,
@@ -117,6 +118,10 @@ export function AppSidebar() {
                   {!!item.count && <SidebarMenuBadge>{item.count}</SidebarMenuBadge>}
                 </SidebarMenuItem>
               ))}
+              <SidebarMenuItem>
+                <NavItemLink item={{ to: "/agent", label: "Agent", icon: BotIcon }} />
+                {!!counts?.agent && <SidebarMenuBadge className="text-primary">{counts.agent}</SidebarMenuBadge>}
+              </SidebarMenuItem>
               <SidebarMenuItem>
                 <NavItemLink item={{ to: "/focus", label: "番茄专注", icon: TimerIcon }} />
                 <FocusNavBadge />

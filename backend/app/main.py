@@ -5,9 +5,10 @@ from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
-from app.api import focus, folders, lists, sections, settings, tags, tasks, views
+from app.api import agent, focus, folders, lists, sections, settings, tags, tasks, views
 from app.core.config import Config, config
 from app.core.db import SessionLocal, make_engine
+from app.mcp import create_mcp
 from app.models import Settings, TaskList
 from app.services.focus import tick as focus_tick
 from app.services.ordering import container, key_for
@@ -38,6 +39,11 @@ def create_app(app_config: Config | None = None, session_factory=None):
             else sessionmaker(make_engine(settings_config.db_url), expire_on_commit=False)
         )
 
+    mcp = create_mcp(session_factory)
+    mcp_app = mcp.streamable_http_app(
+        streamable_http_path="/", stateless_http=True, json_response=True
+    )
+
     @asynccontextmanager
     async def lifespan(app):
         if settings_config.database_url is None:
@@ -51,7 +57,8 @@ def create_app(app_config: Config | None = None, session_factory=None):
         app.state.scheduler = scheduler
         try:
             focus_tick(session_factory, settings_config, scheduler)
-            yield
+            async with mcp.session_manager.run():
+                yield
         finally:
             if scheduler:
                 scheduler.shutdown(wait=True)
@@ -65,6 +72,7 @@ def create_app(app_config: Config | None = None, session_factory=None):
     app.state.config = settings_config
     app.state.session_factory = session_factory
     for router in (
+        agent.router,
         settings.router,
         focus.router,
         folders.router,
@@ -75,6 +83,7 @@ def create_app(app_config: Config | None = None, session_factory=None):
         views.router,
     ):
         app.include_router(router, prefix="/api/v1")
+    app.mount("/mcp", mcp_app)
     dist = settings_config.frontend_dist.resolve()
     if dist.is_dir():
 

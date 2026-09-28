@@ -1,4 +1,4 @@
-import { ListChecksIcon, TextIcon } from "lucide-react"
+import { BotIcon, ListChecksIcon, TextIcon } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 import { DueLabel } from "@/components/task/due-label"
@@ -15,6 +15,9 @@ export function TaskMeta({ task, listName, className, compact }: Props) {
 
   return (
     <div className={cn("flex items-center gap-2 text-xs text-muted-foreground", className)}>
+      {task.agent_state && (
+        <BotIcon className={cn("size-3.5", task.agent_state === "awaiting_decision" && "text-primary")} />
+      )}
       {task.content && <TextIcon className="size-3.5" />}
       {task.subtask_total > 0 && (
         <span className="flex items-center gap-0.5">

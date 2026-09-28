@@ -29,7 +29,7 @@ def query_tasks(
         )
     else:
         query = query.where(Task.deleted_at.is_(None), TaskList.deleted_at.is_(None))
-        if view:
+        if view and view != "agent":
             query = query.where(TaskList.archived_at.is_(None))
         if view == "completed":
             query = query.where(Task.status == "done")
@@ -45,6 +45,8 @@ def query_tasks(
         )
     if view == "inbox":
         query = query.where(TaskList.is_inbox.is_(True))
+    if view == "agent":
+        query = query.where(or_(Task.agent_state.is_not(None), Task.assignee == "agent"))
     rows = list(db.scalars(query))
     zone = ZoneInfo(db.get(Settings, 1).timezone)
     today = (now or utcnow()).astimezone(zone).date()
@@ -66,6 +68,8 @@ def query_tasks(
             if due(row) is not None and due(row) < end and (view != "tomorrow" or due(row) >= start)
         ]
         rows.sort(key=lambda row: (due(row), -row.priority, row.sort_key, row.id))
+    elif view == "agent":
+        rows.sort(key=lambda row: (row.updated_at, row.id), reverse=True)
     elif view == "completed":
         rows.sort(
             key=lambda row: (row.completed_at or datetime.min.replace(tzinfo=UTC), row.id),

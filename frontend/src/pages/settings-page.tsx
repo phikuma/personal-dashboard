@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Switch } from "@/components/ui/switch"
+import { AgentSettings } from "@/features/agent/agent-settings"
 import { useSettings, useTestBark, useUpdateSettings } from "@/features/settings/api"
 import type { Settings, SettingsUpdate } from "@/lib/api/types"
 
@@ -138,6 +139,8 @@ export function SettingsPage() {
               保存
             </Button>
           </div>
+
+          <AgentSettings />
         </form>
       </div>
     </div>
