@@ -97,12 +97,17 @@ data/（见 §6）
 │       ├── routes/
 │       └── stores/
 ├── deploy/
-│   ├── systemd/                  # pd-app.service、pd-runner.service
-│   ├── deploy.sh                 # 拉代码、构建前端、迁移、重启服务
-│   ├── codex/config.toml         # runner 使用的 Codex 配置模板
-│   └── agent-home/               # agent 家的初始内容（AGENTS.md、.gitignore）
+│   ├── systemd/                  # pd-app.service（M3 加 pd-runner.service）
+│   ├── deploy.sh                 # 拉代码、迁移、构建前端、重启服务
+│   ├── app.env.example           # /etc/pd/app.env 模板
+│   ├── cloudflared/              # tunnel ingress 示例
+│   ├── litestream.example.yml    # SQLite → R2 备份
+│   ├── codex/config.toml         # runner 使用的 Codex 配置模板（M3）
+│   └── agent-home/               # agent 家的初始内容（M3）
 └── docs/
-    └── ARCHITECTURE.md
+    ├── ARCHITECTURE.md
+    ├── deploy.md                 # 首次上线与日常发布手册
+    └── codex-proxy.md
 ```
 
 根目录下 `uv init` 生成的 `pyproject.toml`、`main.py`、`.python-version` 在 M1 开始时移入 `backend/`。
@@ -147,7 +152,7 @@ data/（见 §6）
 | 服务 | 说明 |
 |---|---|
 | cloudflared | ingress 指向 `http://localhost:8000` |
-| pd-app | uvicorn，只监听 `127.0.0.1:8000`，单 worker |
+| pd-app | uvicorn（`backend/.venv`），只监听 `127.0.0.1:8000`，单 worker |
 | pd-runner | `python -m app.runner` |
 
 初版 app 和 runner 用同一个系统用户运行。
@@ -467,15 +472,16 @@ runner 只通过 `codex_adapter.py` 使用 Codex：启动/恢复 thread、运行
 
 ### M1：待办核心 + 上线
 
-- [x] 目录重组：`backend/`、`frontend/`（`deploy/` 随上线一起建）
+- [x] 目录重组：`backend/`、`frontend/`、`deploy/`
 - [x] 数据模型与迁移：settings、folders、lists、sections、tasks、tags、reminders
-- [ ] 数据模型与迁移：focus_timer、focus_sessions
+- [x] 数据模型与迁移：focus_timer、focus_sessions
 - [x] 任务增删改查、子任务、优先级、日期、标签、拖拽排序、回收站
 - [x] 智能清单：收集箱、今天、明天、最近 7 天
-- [ ] 看板视图：分组即列、跨列拖动、列管理、手机端横向滚动（后端的分组和移动接口已完成，缺前端看板）
-- [ ] 番茄钟：番茄与正计时、服务端计时状态、Bark 到点提醒、基础统计
+- [x] 看板视图：分组即列、跨列拖动、列管理、手机端横向滚动
+- [x] 番茄钟：番茄与正计时、服务端计时状态、Bark 到点提醒、基础统计
 - [x] Bark 提醒（尚未用真实 Bark 地址验证）
-- [ ] systemd 服务、`deploy.sh`、cloudflared 上线；litestream 备份
+- [x] systemd 服务、`deploy.sh`、cloudflared、litestream 的配置与[部署手册](deploy.md)
+- [ ] 在 VPS 上实际上线
 
 ### M2：云盘
 

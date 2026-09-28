@@ -1,0 +1,18 @@
+[Unit]
+Description=Personal Dashboard (FastAPI)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pd
+Group=pd
+WorkingDirectory=/srv/pd/backend
+EnvironmentFile=-/etc/pd/app.env
+# One worker only: the reminder/focus scheduler runs inside the app process.
+ExecStart=/srv/pd/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

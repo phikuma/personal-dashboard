@@ -1,0 +1,11 @@
+# /etc/litestream.yml — continuous SQLite replication to Cloudflare R2 (Litestream v0.5 format).
+# Credentials are read from LITESTREAM_ACCESS_KEY_ID / LITESTREAM_SECRET_ACCESS_KEY in the
+# litestream service's environment (e.g. a systemd drop-in), so they stay out of this file.
+dbs:
+  - path: /srv/pd/data/app.db
+    replica:
+      type: s3
+      bucket: pd-backup
+      path: app.db
+      endpoint: https://<account-id>.r2.cloudflarestorage.com
+      region: auto

@@ -1,0 +1,9 @@
+# Locally managed tunnel: /etc/cloudflared/config.yml
+# (If the tunnel is managed in the Zero Trust dashboard, add the same hostname → service there instead.)
+tunnel: <tunnel-id>
+credentials-file: /etc/cloudflared/<tunnel-id>.json
+
+ingress:
+  - hostname: todo.example.com
+    service: http://127.0.0.1:8000
+  - service: http_status:404
