@@ -1,6 +1,6 @@
 # 架构设计
 
-> 状态：设计定稿，M1 开工前。实现中如有偏离，先改本文档再改代码。
+> 状态：M1、M3 已完成，M4 进行中。实现中如有偏离，先改本文档再改代码。
 
 ## 1. 定位
 
@@ -272,8 +272,10 @@ data/
 | `task_id` | 所属任务 |
 | `kind` | `triage` / `execute` / `followup` / `scheduled` |
 | `status` | `queued` / `running` / `waiting_auth` / `succeeded` / `failed` / `cancelled` |
-| `prompt` | 本次输入 |
-| `result` | JSON：triage 的结构化结论，或最终回复 |
+| `message?` | 你派活时附的话（执行的补充要求、追问的内容） |
+| `prompt` | 发给 Codex 的完整输入 |
+| `result` | JSON：triage 或执行的结构化结论（§9.3） |
+| `occurrence?` | 定时运行对应的那一次（到期日或到期时间），同一任务同一次只入队一次 |
 | `commit_before`、`commit_after` | agent 家的 git 快照 |
 | `error?` | 失败原因 |
 | `started_at`、`finished_at` | |
@@ -283,9 +285,39 @@ data/
 ### 8.1 待办
 
 - **智能清单**是查询，不建表：收集箱、今天、明天、最近 7 天、已完成、回收站、指派给 agent。
-- **重复任务**：完成时写一条 `task_completions`，按 `repeat_rule` 和 `repeat_from` 算出下一次，更新到期时间和提醒，任务保持 `open`。
+- **重复任务**：见下文。
 - **提醒**：调度器每分钟扫描 `next_fire_at <= now` 的提醒，调用 Bark 后更新。Bark 参数：`url` 深链到任务；`group` 区分提醒和 agent 通知；提醒用 `level=timeSensitive`。
-- **快速添加**：规则解析日期、时间、`#标签`、`!优先级`、`^清单`。不经过 agent，因为要求即时响应。
+- **快速添加**：见下文。不经过 agent，因为要求即时响应。
+
+#### 重复任务
+
+- `repeat_rule` 存不带 `DTSTART` 的 RRULE，比如 `FREQ=WEEKLY;BYDAY=MO,WE`。任务必须有日期才能设置重复。
+- 同一个任务行代表整个系列，列表里只显示当前这一次；日历视图会推算出以后的几次（§8.6）。
+- **完成**（`status` 改为 `done`）时：
+  1. 写一条 `task_completions`，`occurrence` 是当前这一次的日期。
+  2. 算下一次：
+     - `repeat_from = due`：从当前这一次往后找。逾期的任务会跳过已经过去的日子：全天任务落到今天或以后，定时任务落到现在之后，不用一次次补勾。
+     - `repeat_from = completion`：从完成的那天往后找，定时任务保留原来的钟点。
+     - 定时任务按任务自己的时区展开，跨夏令时也不会错位。
+  3. 开始日期和到期日期一起平移，保持原来的间隔。
+  4. 任务保持 `open`；下面已完成的子任务恢复成未完成；提醒重新计算。
+  5. 规则里的 `COUNT` / `UNTIL` 用完了，就是真正的完成。
+- 标记为 `wont_do` 结束整个系列。
+- 前端只提供几种常用规则（每天、每个工作日、每周几、每月几号、每年、每 N 天/周/月），「按完成日」只搭配简单的间隔规则。
+
+#### 快速添加
+
+输入时实时识别，识别到的部分在输入框下方显示为标签，点 × 可以取消识别，剩下的文字作为标题。在前端解析：
+
+| 写法 | 例子 |
+|---|---|
+| 日期 | 今天、明天、后天、周五、下周一、下周、3天后、10月5日、10/5、2026-10-05 |
+| 时间 | 下午3点、晚上8点半、9:30、15:00（有时间就是定时任务，否则是全天） |
+| 重复 | 每天、每个工作日、每周一、每月15号、每年 |
+| 标签 | `#工作`，没有的标签会自动新建 |
+| 优先级 | `!高`、`!中`、`!低` |
+| 清单 | `^家庭`，按名称前缀匹配已有清单 |
+| agent | `@agent`：建好后直接派给 agent 分析 |
 
 ### 8.2 看板
 
@@ -351,6 +383,21 @@ data/
 | 重复任务 | `repeat_from = due` 时输出 `RRULE`，从当前这次开始；`repeat_from = completion` 时下一次无法预知，只输出当前这次 |
 | 提醒 | 不输出 `VALARM`。提醒统一走 Bark，避免重复通知 |
 
+筛选条件（`filters`）：`list_ids`、`tag_ids`（为空表示不限）、`assignee`（`me` / `agent` / 不限）、`include_done`。多个条件同时满足才输出。
+
+管理接口：`/api/v1/ics-feeds` 的增删改查，加 `POST /api/v1/ics-feeds/{id}/rotate` 重新生成 token。
+
+### 8.6 日历视图
+
+- 入口在侧边栏，路由 `/calendar`。有月视图和周视图：
+  - 月视图：每天一格，列出当天的任务，放不下时显示「+N」。
+  - 周视图：顶部一行放全天任务，下面是按小时排的时间轴，放定时任务。
+- 跨多天的任务（有开始日期和到期日期）在月视图里每一天都显示。
+- 重复任务：当前这一次是真实的任务；以后的几次由服务端推算，半透明显示，点开进入同一个任务。只推算 `repeat_from = due` 的任务，按完成日重复的下一次无法预知。
+- 拖动任务到另一天就是改日期，时长不变；推算出来的几次不能拖。
+- 手机上默认显示月视图的紧凑版：格子里只画圆点，选中一天后在下方列出当天的任务。
+- 接口：`GET /api/v1/calendar?start=YYYY-MM-DD&end=YYYY-MM-DD`（按用户时区，左闭右开），返回 `{task, projected}` 的数组。推算的条目里，`task` 的日期字段已经换成那一次的日期。
+
 ## 9. Agent
 
 ### 9.1 核心映射
@@ -370,26 +417,56 @@ data/
 
 - 只有你手动「派给 agent」或带特定标签的任务才会进入分析，不自动分析所有任务（订阅额度有限）。
 - 分析结果以建议卡片展示，逐项采纳。初版一律需要你确认，之后再考虑对低风险字段（如标签）自动应用。
-- 执行完成后进入「待验收」，界面展示 `commit_before..commit_after` 的 diff。
 - agent 需要你做决定时，通过 MCP 创建一个 `assignee = me` 的子任务，走正常的提醒流程。
-- **重复任务 + `assignee = agent` = 定时 agent**：到期时由调度器自动入队一个 `scheduled` 运行，不需要另做 cron。
 - 「指派给 agent」智能清单可以用看板查看，按 `agent_state` 分列（§8.2）。
 
-### 9.3 triage 输出
+几种运行：
 
-triage 运行用 output schema 约束最终输出：
+| kind | 什么时候 | thread | 沙箱 |
+|---|---|---|---|
+| `triage` | 派给 agent 分析 | 新开 | 只读 |
+| `execute` | 看完分析后让它动手，也可以跳过分析直接执行；可以附一段补充要求 | 恢复任务当前的 thread，没有就新开 | 可写 |
+| `followup` | 验收时追问或要求返工，必须附一段话 | 恢复任务当前的 thread | 可写 |
+| `scheduled` | 重复任务 + `assignee = agent`，到期时由调度器自动入队 | 每次新开 | 可写 |
+
+- `execute` / `followup` 开始时 `agent_state` 变为 `executing`；结束后（成功、失败、中途取消都算）进入 `awaiting_review`，因为可能已经留下了改动，需要你看一眼。排队中就取消的，恢复到派活之前的状态。
+- **验收**：面板展示结论、报告和 `commit_before..commit_after` 的 diff。你可以：
+  - 通过：任务标记完成，`agent_state` 清空；
+  - 追问 / 返工：发起 `followup`；
+  - 收回：不完成，`agent_state` 清空，`assignee` 改回 `me`。
+- **定时 agent**：调度器每分钟检查到期的「重复 + 指派给 agent」任务。到期时间的算法和提醒一致，全天任务按当天 09:00 计。每一次用 `occurrence` 去重，只入队一次。运行结束后不管成败都完成这一次、推进到下一次（§8.1），再用 Bark 推送结果；不进入待验收，历次结果在运行记录里看。
+
+### 9.3 运行输出
+
+每种运行都用 output schema 约束最终输出，schema 和提示词在 `backend/app/runner/prompts.py`。
+
+分析（`triage`）：
 
 ```json
 {
   "summary": "一句话复述要做什么",
   "verdict": "actionable | needs_decision | needs_info | merge_or_drop",
-  "duplicates": ["<task-id>"],
+  "duplicates": [{"task_id": "…", "title": "…", "reason": "…"}],
   "priority": 3,
   "suggested_due": "2026-10-03",
   "tags": ["工作"],
-  "subtasks": ["..."],
+  "subtasks": ["…"],
   "agent_can_do": ["agent 可以直接完成的部分"],
-  "questions": ["需要你回答的问题"]
+  "questions": ["需要你回答的问题"],
+  "notes": "判断依据"
+}
+```
+
+执行（`execute` / `followup` / `scheduled`）：
+
+```json
+{
+  "summary": "一句话结果，用作 Bark 推送的正文",
+  "outcome": "done | partial | blocked",
+  "report": "Markdown 报告：做了什么、结论是什么、产出在哪里",
+  "files": ["主要产出文件，相对 agent 家的路径"],
+  "questions": ["需要你回答或决定的事"],
+  "next_steps": ["建议的后续待办，可以一键采纳为子任务"]
 }
 ```
 
@@ -413,10 +490,14 @@ agent/                    git 仓库
 ### 9.5 运行流程（runner）
 
 1. 从 SQLite 领取一个 `queued` 运行，在事务里改为 `running`
-2. 准备工作目录，git commit，记下 `commit_before`
+2. 准备工作目录；可写的运行先 git commit，记下 `commit_before`（只读的分析不做快照）
 3. 通过适配层启动或恢复 thread，cwd 为工作目录
 4. 事件逐条追加到 `runs/<run-id>.jsonl`；app 的 SSE 接口读取这个文件推给前端
-5. 结束后 git commit 记下 `commit_after`，写回结果，更新任务的 `agent_state`，发 Bark
+5. 结束后（包括失败和取消）git commit 记下 `commit_after`，写回结果，更新任务的 `agent_state`，发 Bark
+
+- 快照用 `git add -A` 加 `git commit --allow-empty`，提交信息是 `run <run-id>: before` / `after`。git 操作在 runner 里串行执行，避免抢 `index.lock`。
+- 验收 diff 由 app 读取：`GET /api/v1/agent/runs/{id}/diff`，返回文件列表（路径、增删行数、状态）和文本 patch，patch 过大时截断。
+- 并发大于 1 时，两次运行的快照会互相夹杂，diff 只能作参考。
 
 并发默认为 1，可配置。runner 只保持**一个**常驻的 `AsyncCodex` 实例，并发任务是这个实例里的多个 thread。
 
@@ -439,7 +520,8 @@ Codex Python SDK（`openai-codex`）自带 Codex 程序，服务器上不需要�
   - 环境变量加 `NO_PROXY=127.0.0.1,localhost`：机器上有 HTTP 代理时，Codex 连本机地址也会走代理，返回 502（已实测）。
 - **每个 thread**：`approval_mode=deny_all`（不审批，越界的操作直接失败，由 agent 自己换办法），`cwd` 为任务工作区。
   - 分析（triage）：`sandbox=read_only`，只读不写。
-  - 执行（M4）：`sandbox=workspace_write`，可写目录为 `agent/`、`agent-env/`；命令默认不联网，调研用 Codex 自带的网页搜索。
+  - 执行（`execute` / `followup` / `scheduled`）：`sandbox=workspace_write`。SDK 的沙箱预设不能带额外的可写目录，所以可写目录在启动时用 `sandbox_workspace_write.writable_roots` 设为 `agent/` 和 `agent-env/`。命令默认不联网，调研用 Codex 自带的网页搜索（`web_search="live"`）。
+  - uv、npm、pip 的缓存目录通过环境变量指向 `agent-env/`，避免写到沙箱外面。
 - **每个 turn**：分析用 `output_schema` 约束输出（schema 和提示词在 `backend/app/runner/prompts.py`）。
 
 Codex 沙箱依赖 bubblewrap 和非特权 user namespace。KVM 虚拟化的 VPS 一般可用，OpenVZ/LXC 类的可能不行；Ubuntu 23.10 以后默认用 AppArmor 限制这个功能，可能需要额外配置。条件不满足时 Codex 启动会给出警告。
@@ -489,6 +571,7 @@ runner 只通过 `codex_adapter.py` 使用 Codex：启动/恢复 thread、运行
 - [ ] 分片上传、断点续传
 - [ ] 下载与预览（支持 Range）
 - [ ] 任务附件
+- [ ] 「Agent」根目录（只读）、收进云盘（原计划在 M4，依赖云盘，挪到这里）
 - [ ] restic 备份
 
 ### M3：Agent 分析筛选
@@ -504,11 +587,11 @@ runner 只通过 `codex_adapter.py` 使用 Codex：启动/恢复 thread、运行
 ### M4：Agent 执行 + 待办增强
 
 - [ ] execute / followup 运行、agent 家的 git 快照、验收 diff
-- [ ] 云盘里的「Agent」根目录、收进云盘
-- [ ] 重复任务（含定时 agent）
-- [ ] 自然语言快速添加
+- [ ] 重复任务
+- [ ] 定时 agent（重复 + 指派给 agent）
+- [ ] 快速添加的智能识别
 - [ ] 日历视图
-- [ ] ICS 日历订阅（只依赖 M1，可以随时提前）
+- [ ] ICS 日历订阅
 
 ## 12. 后续加固（初版不做）
 

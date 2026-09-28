@@ -19,3 +19,6 @@ frontend/dist/
 
 # OS / editor
 .DS_Store
+
+# Parallel work trees
+.worktrees/
