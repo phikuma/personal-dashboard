@@ -1,6 +1,6 @@
 # 架构设计
 
-> 状态：M1–M4 均已完成，剩下 VPS 上线和只能在服务器上做的验证。实现中如有偏离，先改本文档再改代码。
+> 状态：M1–M4 均已完成，剩下 VPS 上线和只能在服务器上做的验证。M5（两层 Agent，§9.10）在设计中。实现中如有偏离，先改本文档再改代码。
 
 ## 1. 定位
 
@@ -566,7 +566,7 @@ Codex Python SDK（`openai-codex`）自带 Codex 程序，服务器上不需要�
   - 环境变量加 `NO_PROXY=127.0.0.1,localhost`：机器上有 HTTP 代理时，Codex 连本机地址也会走代理，返回 502（已实测）。
 - **每个 thread**：`approval_mode=deny_all`（不审批，越界的操作直接失败，由 agent 自己换办法），`cwd` 为任务工作区。
   - 分析（triage）：`sandbox=read_only`，只读不写。
-  - 执行（`execute` / `followup` / `scheduled`）：`sandbox=workspace_write`。SDK 的沙箱预设不能带额外的可写目录，所以可写目录在启动时用 `sandbox_workspace_write.writable_roots` 设为 `agent/` 和 `agent-env/`。命令默认不联网，调研用 Codex 自带的网页搜索（`web_search="live"`，已实测）。
+  - 执行（`execute` / `followup` / `scheduled`）：`sandbox=workspace_write`。SDK 的沙箱预设不能带额外的可写目录，所以可写目录在启动时用 `sandbox_workspace_write.writable_roots` 设为 `agent/` 和 `agent-env/`。命令目前不联网，M5 会打开（§9.10）；调研用 Codex 自带的网页搜索（`web_search="live"`，已实测）。
   - 执行时恢复分析时的 thread：thread 本身是只读创建的，turn 上再传 `sandbox=workspace_write` 就能写（已实测）。
   - uv、npm、pip 的缓存目录通过环境变量指向 `agent-env/`，避免写到沙箱外面。
 - **每个 turn**：分析用 `output_schema` 约束输出（schema 和提示词在 `backend/app/runner/prompts.py`）。
@@ -577,16 +577,76 @@ Codex 沙箱依赖 bubblewrap 和非特权 user namespace。KVM 虚拟化的 VPS
 
 Codex 的 refresh token 只能用一次，每次续期都会轮换；多个进程共用同一份 `CODEX_HOME` 会互相作废（`refresh_token_reused`），严重时整条授权被吊销、需要手动重新登录。对策：
 
-- 服务器单独执行 `codex login --device-auth`，不从其他机器复制 `auth.json`。
+- 服务器单独做一次设备码登录（在设置页操作，见下文），不从其他机器复制 `auth.json`。
 - `CODEX_HOME` 只给 runner 用，runner 只保持一个 app-server。
 - 不从备份恢复 `codex/`。
 - runner 识别到鉴权错误时，把当前和排队中的运行标为 `waiting_auth`（不算失败），发 Bark；重新登录后自动继续。
-- 设置页提供「重新登录 Codex」：app 通过数据库给 runner 下指令（runner 本来就在轮询），runner 执行 `codex login --device-auth`，把验证链接和验证码写回数据库，页面上展示出来。`codex login` 一开始就会删除现有的 `auth.json`，所以这个按钮只在已掉线时可用。
+- 设置页提供「重新登录 Codex」：app 通过数据库给 runner 下指令（runner 本来就在轮询），runner 通过 SDK 发起设备码登录（等同 `codex login --device-auth`），把验证链接和验证码写回数据库，页面上展示出来。`codex login` 一开始就会删除现有的 `auth.json`，所以这个按钮只在已掉线时可用。
 - agent 不可用时，待办、云盘、提醒都不受影响。
 
 ### 9.9 适配层
 
 runner 只通过 `codex_adapter.py` 使用 Codex：启动/恢复 thread、运行、事件流、鉴权检查。以后换成其他 agent，只替换这一层。
+
+### 9.10 两层：待办 Agent 与客户端接力（M5，设计中）
+
+agent 分两层。小事在待办里做完，大活换到官方 Codex 客户端里接着做。两层都在服务器上执行，文件只有一份。
+
+| | 第一层：待办 Agent | 第二层：客户端接力 |
+|---|---|---|
+| 做什么 | 分析（初筛）、完善事项、查资料、读一两个附件给结论、定时任务、简短产出 | 多文档读写，产出报告、表格、代码，来回改好几轮 |
+| 在哪用 | 网页，手机也能用 | ChatGPT 桌面版通过 SSH 连到服务器 |
+| 界面 | 现有的 Agent 面板、建议卡、追问框 | 官方完整界面 |
+| 联网 | 可以：网页搜索，命令也能联网 | 由客户端里的权限设置决定 |
+| 谁发起 | 派给 Agent、定时运行 | 你主动接手 |
+
+**第一层：在现有流程上小改**
+
+- §9.2 的流程（分析 → 待你决策 → 执行 → 待验收）和 §9.3 的分析卡片保持不变。
+- **联网**：
+  - 分析和执行的 turn 都打开命令联网。每个 turn 的 `sandboxPolicy` 支持 `readOnly` 和 `workspaceWrite` 各自带 `networkAccess: true`（查过协议）。
+  - SDK 的 `sandbox=` 预设没有这个开关，适配层要改成传完整的 `sandboxPolicy`。
+  - 网页搜索照旧。
+- **追问**：回答改成自由格式的 Markdown，不再套执行的 output schema。分析和执行仍然用 schema，因为程序要解析它们的结果。
+- **读 Office 文件**：
+  - 服务器预装 `poppler-utils`（pdftotext）、`pandoc`，并在 `agent-env/` 的 Python 环境里装 openpyxl、python-docx、python-pptx。
+  - agent 家的 AGENTS.md 写明有这些工具。
+  - 能联网以后也可以临时安装，但预装更稳。
+- **建议接力**：分析结果增加 `handoff`（是否建议到客户端做，以及理由）。附件多、要产出多个文件的任务，前端把「到 Codex 客户端继续」放到显眼位置。
+
+**第二层：接力**
+
+- **入口**：任务上的「到 Codex 客户端继续」按钮。点击后：
+  - runner 用 `project/create` 把 `tasks/<task-id>/` 建成 Codex 项目，`metadata` 里记 `pd_task_id`；
+  - 在这个文件夹里写一份 `HANDOFF.md`：任务、附件路径、已查到的内容、当前结论；
+  - 页面上告诉你在客户端里打开哪个远程项目。
+- **连接方式**：ChatGPT 桌面版「设置 → Connections」添加服务器这台 SSH 主机，选 `tasks/<task-id>/` 作为远程项目。
+  - SSH 走 Cloudflare Access：`~/.ssh/config` 里配 `ProxyCommand cloudflared access ssh`，服务器不对外开 SSH 端口。
+  - SSH 私钥只放在你的 Mac 上。
+- **结果回流**：MCP 加一个 `deliver(task_id, files, summary)` 工具：
+  - 把文件复制到云盘「交付/<任务名>/」，并挂为任务附件；
+  - 任务进入「待验收」，在待办里点通过才算完成，保持 §9.6「agent 不能把任务标记完成」这条规则。
+- **一个 app-server，多个客户端**：理想状态是服务器上只跑一个常驻的 app-server（`codex app-server daemon`，pd 用户，`PD_CODEX_HOME`）。
+  - runner 不再自己启动 app-server，而是通过 `codex app-server proxy` 接到这个常驻进程；桌面版 SSH 进来也接到同一个进程。
+  - 好处：
+    - 只有一个进程持有登录凭据，§9.8 的 refresh token 冲突不存在了；
+    - runner 的对话和项目在客户端里直接能看到、接着聊；
+    - 客户端里建的项目，待办这边也能看到。
+  - 本机已验证：同一个 app-server 可以同时接多个客户端，一个客户端建的项目和对话，另一个立刻能列出来，并收到 `project/changed`、`thread/started` 通知。
+  - 桌面版的 SSH 远程确实复用常驻进程，这一点还没实测。依据是 CLI 里的 `daemon bootstrap`（「为 SSH 使用安装常驻管理」）、`daemon start`（「已在运行就不重复启动」）和 `proxy` 命令。
+  - 改成常驻进程后，MCP 注册要从 runner 的启动参数挪到 `PD_CODEX_HOME/config.toml`，客户端发起的对话才能用上待办工具。
+  - 常驻进程会自动更新，runner 的 SDK 版本可能跟不上协议变化。要么关掉它的自动更新，要么 runner 跟着升级。
+- **上线后要做的验证**：
+  1. runner 通过 `proxy` 连接常驻进程，分析、执行照常；
+  2. 桌面版 SSH 连过来，接的是同一个进程，能看到 runner 的项目和对话；
+  3. 客户端发起的对话能调用待办 MCP；
+  4. 接力时能直接打开第一层用过的那段对话，上下文完整。
+- **如果第 2 项不成立**（桌面版另起了自己的进程）：给 SSH 用户单独一个 `CODEX_HOME`、单独登录一次。两边的对话历史不互通，接力靠 `HANDOFF.md`。
+- **暂不考虑**：
+  - 手机上的 ChatGPT 遥控。目前手机看不到 SSH 远程项目（openai/codex#23527），在无界面的 Linux 上配对也有问题（#31183）。手机上先用第一层。
+  - 让 Mac 本机执行。那样附件和产出要在两台机器间同步。
+
+**调研结论（2026-09）**：ChatGPT 云端的「项目」（chatgpt.com 侧边栏里那种）没有 API。9 月 8 日 OpenAI 在开发者社区答复「没有时间表」。能用程序创建的只有 Codex 的本地项目（app-server 的 `project/*`，实验接口）。
 
 ## 10. API 约定
 
@@ -640,6 +700,16 @@ runner 只通过 `codex_adapter.py` 使用 Codex：启动/恢复 thread、运行
 - [x] 日历视图
 - [x] ICS 日历订阅（尚未在真实的日历应用里订阅验证）
 
+### M5：两层 Agent（设计中，§9.10）
+
+- [ ] 待办 Agent 联网（每个 turn 用 `sandboxPolicy` 打开 `networkAccess`）
+- [ ] 追问改为自由格式回答
+- [ ] 服务器预装文档工具，写进 agent 家的 AGENTS.md
+- [ ] 分析结果增加 `handoff`，前端显示接力入口
+- [ ] MCP `deliver` 工具
+- [ ] 接力：任务文件夹建成 Codex 项目，写 `HANDOFF.md`
+- [ ] VPS 上完成 §9.10 的 4 项验证；通过后 runner 改为经 `proxy` 连接常驻进程
+
 ## 12. 后续加固（初版不做）
 
 - **专用 `agent` 系统用户**：Codex 沙箱不限制读，要靠 Unix 权限挡住 `app.db`、含 Bark key 的配置文件、cloudflared 凭据。
@@ -647,6 +717,8 @@ runner 只通过 `codex_adapter.py` 使用 Codex：启动/恢复 thread、运行
 - **`/mcp` 加 token**。
 - **runner 不直接访问数据库**：改为通过 app 的内部接口领任务、回传事件，配合专用用户使用。
 - **systemd 加固选项**：`ProtectSystem`、`ProtectHome`、`ReadWritePaths` 等。
+- **收紧联网范围**：M5 打开命令联网后，用 Codex 的网络策略按域名放行，防止 agent 被网页内容诱导，把云盘文件发出去。
+- **接力用的 SSH 用户**：只给工作区写权限，云盘只读，读不到 `app.db` 和各类凭据。
 
 ## 13. 待定
 
