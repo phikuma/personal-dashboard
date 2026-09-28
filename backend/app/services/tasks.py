@@ -4,6 +4,7 @@ from sqlalchemy import Integer, func, select
 from app.core.types import utcnow
 from app.models import Reminder, Section, Settings, Tag, Task, TaskList
 from app.schemas.tasks import TaskOut
+from app.services import recurrence
 from app.services.ordering import container, key_for
 from app.services.reminders import recompute
 
@@ -62,6 +63,12 @@ def relocate(db, task, data, *, top=False):
 
 def apply(db, task, data):
     data = dict(data)
+    was_open = task.status == "open" and task.id is not None
+    if data.get("repeat_rule") is not None:
+        try:
+            data["repeat_rule"] = recurrence.normalize_rule(data["repeat_rule"])
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
     tags = data.pop("tag_ids", None)
     reminders = data.pop("reminders", None)
     if "is_all_day" in data and data["is_all_day"] != task.is_all_day:
@@ -79,12 +86,16 @@ def apply(db, task, data):
         raise HTTPException(422, "Mixed all-day and timed fields")
     if not task.is_all_day and not task.timezone:
         task.timezone = db.get(Settings, 1).timezone
+    if not any((task.start_date, task.due_date, task.start_at, task.due_at)):
+        task.repeat_rule = None
     if "status" in data:
         task.completed_at = utcnow() if task.status == "done" else None
     if tags is not None:
         task.tags = [get(db, Tag, id) for id in dict.fromkeys(tags)]
     if reminders is not None:
         task.reminders = [Reminder(**item) for item in reminders]
+    if data.get("status") == "done" and was_open and task.repeat_rule:
+        recurrence.complete(db, task, task.completed_at)
     recompute(task, db.get(Settings, 1).timezone)
 
 
