@@ -616,7 +616,7 @@ Codex Python SDK（`openai-codex`）自带 Codex 程序，服务器上不需要�
   - uv、npm、pip 的缓存目录通过环境变量指向 `agent-env/`，避免写到沙箱外面。
 - **每个 turn**：分析用 `output_schema` 约束输出（schema 和提示词在 `backend/app/runner/prompts.py`）。
 
-Codex 沙箱依赖 bubblewrap 和非特权 user namespace。KVM 虚拟化的 VPS 一般可用，OpenVZ/LXC 类的可能不行；Ubuntu 23.10 以后默认用 AppArmor 限制这个功能，可能需要额外配置。条件不满足时 Codex 启动会给出警告。
+Codex 沙箱依赖 bubblewrap 和非特权 user namespace。KVM 虚拟化的 VPS 一般可用，OpenVZ/LXC 类的可能不行；Ubuntu 23.10 以后默认用 AppArmor 限制这个功能，需要单独给 `/usr/bin/bwrap` 放行（见[部署手册](deploy.md)）。Codex 用的是系统的 bwrap，不是自带的。条件不满足时 Codex 启动会给出警告。
 
 ### 9.8 登录态运维
 
@@ -792,7 +792,7 @@ agent 分两层。小事在待办里做完，大活换到官方 Codex 客户端�
 
 ### M3：Agent 分析筛选
 
-- [ ] 在 VPS 上确认 Codex 沙箱可用（本机 macOS 已跑通只读分析）
+- [x] 在 VPS 上确认 Codex 沙箱可用（Ubuntu 24.04：只读挡住写入；可写模式只能写 `agent/`，不联网）
 - [x] runner 进程、Codex 适配层、`agent_runs` 队列
 - [x] todo MCP server
 - [x] triage 与建议卡片
