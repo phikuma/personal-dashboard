@@ -1,12 +1,12 @@
 from typing import Literal
 
 from fastapi import APIRouter, Query
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 
 from app.api.deps import DB
-from app.models import Tag, Task, TaskList
+from app.models import Tag, Task, TaskCompletion, TaskList
 from app.schemas.common import Result
-from app.schemas.tasks import TaskCreate, TaskMove, TaskOut, TaskPatch
+from app.schemas.tasks import TaskCompletionOut, TaskCreate, TaskMove, TaskOut, TaskPatch
 from app.services import tasks as service
 from app.services.views import query_tasks
 
@@ -77,3 +77,15 @@ def purge_trash(db: DB):
     db.execute(delete(Task).where(Task.deleted_at.is_not(None)))
     db.commit()
     return Result()
+
+
+@router.get("/tasks/{id}/completions", response_model=list[TaskCompletionOut])
+def get_task_completions(id: str, db: DB):
+    service.get(db, Task, id, active=False)
+    return list(
+        db.scalars(
+            select(TaskCompletion)
+            .where(TaskCompletion.task_id == id)
+            .order_by(TaskCompletion.completed_at.desc(), TaskCompletion.id.desc())
+        )
+    )

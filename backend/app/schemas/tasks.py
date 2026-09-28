@@ -106,3 +106,9 @@ class Counts(Output):
     tomorrow: int
     next7: int
     agent: int
+
+
+class TaskCompletionOut(Output):
+    id: str
+    occurrence: date
+    completed_at: datetime

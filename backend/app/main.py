@@ -5,7 +5,19 @@ from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
-from app.api import agent, focus, folders, lists, sections, settings, tags, tasks, views
+from app.api import (
+    agent,
+    calendar,
+    focus,
+    folders,
+    ics,
+    lists,
+    sections,
+    settings,
+    tags,
+    tasks,
+    views,
+)
 from app.core.config import Config, config
 from app.core.db import SessionLocal, make_engine
 from app.mcp import create_mcp
@@ -73,6 +85,8 @@ def create_app(app_config: Config | None = None, session_factory=None):
     app.state.session_factory = session_factory
     for router in (
         agent.router,
+        calendar.router,
+        ics.router,
         settings.router,
         focus.router,
         folders.router,
@@ -83,6 +97,7 @@ def create_app(app_config: Config | None = None, session_factory=None):
         views.router,
     ):
         app.include_router(router, prefix="/api/v1")
+    app.include_router(ics.public_router)
     app.mount("/mcp", mcp_app)
     dist = settings_config.frontend_dist.resolve()
     if dist.is_dir():
