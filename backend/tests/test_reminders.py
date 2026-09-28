@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock
 
 import httpx
@@ -100,8 +100,12 @@ def test_scheduler_configuration(factory, config):
             "reminder_tick",
             "agent_schedule_tick",
             "purge_trash",
+            "drive_reconcile",
         }
         assert all(job.max_instances == 1 for job in scheduler.get_jobs())
+        assert all(job.coalesce for job in scheduler.get_jobs())
+        scan = next(job for job in scheduler.get_jobs() if job.func.__name__ == "drive_reconcile")
+        assert scan.trigger.interval == timedelta(minutes=10)
     finally:
         scheduler.shutdown()
 

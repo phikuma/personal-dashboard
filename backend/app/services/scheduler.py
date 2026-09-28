@@ -6,7 +6,7 @@ from sqlalchemy import delete, select
 
 from app.core.types import utcnow
 from app.models import Reminder, Settings, Task, TaskList
-from app.services import agent, bark
+from app.services import agent, bark, drive
 
 logger = logging.getLogger(__name__)
 
@@ -35,18 +35,30 @@ def reminder_tick(session_factory, config):
             db.commit()
 
 
-def purge_trash(session_factory):
+def purge_trash(session_factory, config=None):
     with session_factory() as db:
+        if config is not None:
+            db.info["data_dir"] = config.data_dir
         cutoff = utcnow() - timedelta(days=30)
         db.execute(delete(Task).where(Task.deleted_at < cutoff))
         db.execute(delete(TaskList).where(TaskList.deleted_at < cutoff))
         db.commit()
+        drive.cleanup(db)
 
 
 def agent_schedule_tick(session_factory):
     with session_factory() as db:
         for task_id in agent.enqueue_scheduled(db):
             logger.info("Queued scheduled agent run for task %s", task_id)
+
+
+def drive_reconcile(session_factory, config):
+    try:
+        with session_factory() as db:
+            db.info["data_dir"] = config.data_dir
+            drive.reconcile(db)
+    except Exception:
+        logger.exception("Drive reconciliation failed")
 
 
 def start_scheduler(session_factory, config):
@@ -68,7 +80,20 @@ def start_scheduler(session_factory, config):
         coalesce=True,
     )
     scheduler.add_job(
-        purge_trash, "interval", days=1, args=[session_factory], max_instances=1, coalesce=True
+        purge_trash,
+        "interval",
+        days=1,
+        args=[session_factory, config],
+        max_instances=1,
+        coalesce=True,
+    )
+    scheduler.add_job(
+        drive_reconcile,
+        "interval",
+        minutes=10,
+        args=[session_factory, config],
+        max_instances=1,
+        coalesce=True,
     )
     scheduler.start()
     return scheduler

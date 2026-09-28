@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
@@ -8,6 +9,7 @@ from sqlalchemy.orm import sessionmaker
 from app.api import (
     agent,
     calendar,
+    drive,
     focus,
     folders,
     ics,
@@ -24,7 +26,7 @@ from app.mcp import create_mcp
 from app.models import Settings, TaskList
 from app.services.focus import tick as focus_tick
 from app.services.ordering import container, key_for
-from app.services.scheduler import start_scheduler
+from app.services.scheduler import drive_reconcile, start_scheduler
 
 
 def ensure_defaults(factory):
@@ -51,7 +53,8 @@ def create_app(app_config: Config | None = None, session_factory=None):
             else sessionmaker(make_engine(settings_config.db_url), expire_on_commit=False)
         )
 
-    mcp = create_mcp(session_factory)
+    session_factory.configure(info={"data_dir": settings_config.data_dir})
+    mcp = create_mcp(session_factory, settings_config)
     mcp_app = mcp.streamable_http_app(
         streamable_http_path="/", stateless_http=True, json_response=True
     )
@@ -60,7 +63,12 @@ def create_app(app_config: Config | None = None, session_factory=None):
     async def lifespan(app):
         if settings_config.database_url is None:
             settings_config.data_dir.mkdir(parents=True, exist_ok=True)
+        for name in ("drive", "trash", "uploads"):
+            (settings_config.data_dir / name).mkdir(parents=True, exist_ok=True)
         ensure_defaults(session_factory)
+        scan = asyncio.create_task(
+            asyncio.to_thread(drive_reconcile, session_factory, settings_config)
+        )
         scheduler = (
             start_scheduler(session_factory, settings_config)
             if settings_config.scheduler_enabled
@@ -72,6 +80,7 @@ def create_app(app_config: Config | None = None, session_factory=None):
             async with mcp.session_manager.run():
                 yield
         finally:
+            await scan
             if scheduler:
                 scheduler.shutdown(wait=True)
 
@@ -86,6 +95,7 @@ def create_app(app_config: Config | None = None, session_factory=None):
     for router in (
         agent.router,
         calendar.router,
+        drive.router,
         ics.router,
         settings.router,
         focus.router,

@@ -2,7 +2,7 @@ from fastapi import HTTPException
 from sqlalchemy import Integer, func, select
 
 from app.core.types import utcnow
-from app.models import Reminder, Section, Settings, Tag, Task, TaskList
+from app.models import DriveFile, Reminder, Section, Settings, Tag, Task, TaskAttachment, TaskList
 from app.schemas.tasks import TaskOut
 from app.services import recurrence
 from app.services.ordering import container, key_for
@@ -114,6 +114,17 @@ def serialize(db, tasks):
             .group_by(Task.parent_id)
         )
     }
+    attachment_counts = dict(
+        db.execute(
+            select(TaskAttachment.task_id, func.count())
+            .join(DriveFile, TaskAttachment.file_id == DriveFile.id)
+            .where(
+                TaskAttachment.task_id.in_([task.id for task in tasks]),
+                DriveFile.deleted_at.is_(None),
+            )
+            .group_by(TaskAttachment.task_id)
+        ).all()
+    )
     result = []
     for task in tasks:
         data = {column.name: getattr(task, column.name) for column in Task.__table__.columns}
@@ -125,6 +136,7 @@ def serialize(db, tasks):
                 reminders=task.reminders,
                 subtask_total=total,
                 subtask_done=done,
+                attachment_count=attachment_counts.get(task.id, 0),
             )
         )
     return result

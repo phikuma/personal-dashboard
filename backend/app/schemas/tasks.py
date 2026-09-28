@@ -98,6 +98,7 @@ class TaskOut(EntityOut):
     reminders: list[ReminderOut]
     subtask_total: int
     subtask_done: int
+    attachment_count: int
 
 
 class Counts(Output):

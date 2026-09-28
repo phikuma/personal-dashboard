@@ -92,12 +92,24 @@ def triage_prompt(
     timezone: str,
     list_name: str,
     task_tags: list[str],
+    drive_root: str,
+    attachments: list[str],
     subtasks: list[tuple[str, bool]],
     all_tags: list[str],
     all_lists: list[str],
 ) -> str:
     """The user message for a triage run. `subtasks` is (title, done) pairs."""
-    lines = _task_lines(task, now_local, timezone, list_name, task_tags, subtasks, "待分析的任务：")
+    lines = _task_lines(
+        task,
+        now_local,
+        timezone,
+        list_name,
+        task_tags,
+        subtasks,
+        "待分析的任务：",
+        drive_root,
+        attachments,
+    )
     lines += [
         "",
         f"已有标签：{'、'.join(all_tags) or '无'}",
@@ -106,7 +118,9 @@ def triage_prompt(
     return "\n".join(lines)
 
 
-def _task_lines(task, now_local, timezone, list_name, task_tags, subtasks, heading):
+def _task_lines(
+    task, now_local, timezone, list_name, task_tags, subtasks, heading, drive_root, attachments
+):
     lines = [
         f"现在是 {now_local:%Y-%m-%d %H:%M}（{timezone}）。",
         "",
@@ -123,6 +137,10 @@ def _task_lines(task, now_local, timezone, list_name, task_tags, subtasks, headi
     if subtasks:
         lines.append("- 已有子任务：")
         lines += [f"  - [{'x' if done else ' '}] {title}" for title, done in subtasks]
+    if attachments:
+        lines.append("- 附件：")
+        lines += [f"  - {path}" for path in attachments]
+    lines += ["", f"云盘在 {drive_root}，你可以直接读取里面的文件（只读）。"]
     return lines
 
 
@@ -162,11 +180,23 @@ def execute_prompt(
     timezone: str,
     list_name: str,
     task_tags: list[str],
+    drive_root: str,
+    attachments: list[str],
     subtasks: list[tuple[str, bool]],
     message: str | None,
     triage: dict | None,
 ) -> str:
-    lines = _task_lines(task, now_local, timezone, list_name, task_tags, subtasks, "待执行的任务：")
+    lines = _task_lines(
+        task,
+        now_local,
+        timezone,
+        list_name,
+        task_tags,
+        subtasks,
+        "待执行的任务：",
+        drive_root,
+        attachments,
+    )
     if triage:
         lines += ["", "用户已审阅以下分析：", f"摘要：{triage['summary']}"]
         for key, label in (
@@ -194,8 +224,12 @@ def scheduled_prompt(
     timezone: str,
     list_name: str,
     task_tags: list[str],
+    drive_root: str,
+    attachments: list[str],
 ) -> str:
-    lines = _task_lines(task, now_local, timezone, list_name, task_tags, [], "定时任务：")
+    lines = _task_lines(
+        task, now_local, timezone, list_name, task_tags, [], "定时任务：", drive_root, attachments
+    )
     lines += [
         "",
         f"这是重复任务在 {occurrence} 的一次运行，每次使用新的会话。",

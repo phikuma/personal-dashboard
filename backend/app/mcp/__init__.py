@@ -3,15 +3,17 @@ from datetime import date
 from mcp.server.mcpserver import MCPServer
 from sqlalchemy import or_, select
 
+from app.core.config import config
 from app.models import Section, Tag, Task, TaskList
 from app.schemas.tasks import TaskCreate, TaskPatch
-from app.services import tasks
+from app.services import drive, tasks
 from app.services.ordering import key_for
 
 
 class TodoTools:
-    def __init__(self, session_factory):
+    def __init__(self, session_factory, app_config=None):
         self.factory = session_factory
+        self.config = app_config
 
     def compact(self, db, task):
         section = db.get(Section, task.section_id) if task.section_id else None
@@ -32,6 +34,7 @@ class TodoTools:
         return {
             **tasks.serialize(db, [task])[0].model_dump(mode="json"),
             **self.compact(db, task),
+            "attachments": drive.attachment_paths(db, task.id, self.config),
             "subtasks": [
                 {"id": child.id, "title": child.title, "status": child.status}
                 for child in db.scalars(
@@ -141,9 +144,9 @@ class TodoTools:
             return self.full(db, tasks.update(db, task_id, TaskPatch(**values)))
 
 
-def create_mcp(session_factory):
+def create_mcp(session_factory, app_config=config):
     mcp = MCPServer("todo", instructions="Personal todo tools. Read tasks to understand context.")
-    tools = TodoTools(session_factory)
+    tools = TodoTools(session_factory, app_config)
     for name in ("search_tasks", "get_task", "create_task", "update_task"):
         mcp.tool()(getattr(tools, name))
     return mcp

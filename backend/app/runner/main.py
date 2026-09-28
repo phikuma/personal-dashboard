@@ -26,7 +26,7 @@ from app.runner.prompts import (
 )
 from app.runner.workspace import ensure_home, snapshot
 from app.schemas.agent import ExecuteResult, TriageResult
-from app.services import bark, recurrence
+from app.services import bark, drive, recurrence
 from app.services.agent import runtime
 
 logger = logging.getLogger(__name__)
@@ -222,6 +222,8 @@ class Runner:
                 timezone=zone,
                 list_name=db.get(TaskList, task.list_id).name,
                 task_tags=[tag.name for tag in task.tags],
+                drive_root=str((self.config.data_dir / "drive").resolve()),
+                attachments=drive.attachment_paths(db, task.id, self.config),
             )
             subtasks = [
                 (child.title, child.status == "done")

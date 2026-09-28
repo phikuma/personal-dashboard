@@ -1,4 +1,5 @@
 from app.models.agent import AgentRun, AgentRuntime
+from app.models.drive import DriveFile, TaskAttachment, UploadSession
 from app.models.focus import FocusSession, FocusTimer
 from app.models.folders import Folder
 from app.models.ics_feeds import IcsFeed
@@ -13,6 +14,9 @@ from app.models.tasks import Task
 __all__ = [
     "AgentRun",
     "AgentRuntime",
+    "DriveFile",
+    "TaskAttachment",
+    "UploadSession",
     "FocusSession",
     "FocusTimer",
     "Folder",

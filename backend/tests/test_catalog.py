@@ -69,4 +69,5 @@ def test_openapi(client):
                 if code.startswith("2")
             )
             content = successful["content"]
-            assert content.get("application/json", content.get("text/event-stream"))["schema"]
+            assert content
+            assert all(media["schema"] for media in content.values())
