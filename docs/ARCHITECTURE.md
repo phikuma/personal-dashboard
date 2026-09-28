@@ -1,6 +1,6 @@
 # 架构设计
 
-> 状态：M1、M3 已完成，M4 进行中。实现中如有偏离，先改本文档再改代码。
+> 状态：M1、M3、M4 已完成（除 VPS 上线相关的验证），M2 云盘未开始。实现中如有偏离，先改本文档再改代码。
 
 ## 1. 定位
 
@@ -520,7 +520,8 @@ Codex Python SDK（`openai-codex`）自带 Codex 程序，服务器上不需要�
   - 环境变量加 `NO_PROXY=127.0.0.1,localhost`：机器上有 HTTP 代理时，Codex 连本机地址也会走代理，返回 502（已实测）。
 - **每个 thread**：`approval_mode=deny_all`（不审批，越界的操作直接失败，由 agent 自己换办法），`cwd` 为任务工作区。
   - 分析（triage）：`sandbox=read_only`，只读不写。
-  - 执行（`execute` / `followup` / `scheduled`）：`sandbox=workspace_write`。SDK 的沙箱预设不能带额外的可写目录，所以可写目录在启动时用 `sandbox_workspace_write.writable_roots` 设为 `agent/` 和 `agent-env/`。命令默认不联网，调研用 Codex 自带的网页搜索（`web_search="live"`）。
+  - 执行（`execute` / `followup` / `scheduled`）：`sandbox=workspace_write`。SDK 的沙箱预设不能带额外的可写目录，所以可写目录在启动时用 `sandbox_workspace_write.writable_roots` 设为 `agent/` 和 `agent-env/`。命令默认不联网，调研用 Codex 自带的网页搜索（`web_search="live"`，已实测）。
+  - 执行时恢复分析时的 thread：thread 本身是只读创建的，turn 上再传 `sandbox=workspace_write` 就能写（已实测）。
   - uv、npm、pip 的缓存目录通过环境变量指向 `agent-env/`，避免写到沙箱外面。
 - **每个 turn**：分析用 `output_schema` 约束输出（schema 和提示词在 `backend/app/runner/prompts.py`）。
 
@@ -586,12 +587,12 @@ runner 只通过 `codex_adapter.py` 使用 Codex：启动/恢复 thread、运行
 
 ### M4：Agent 执行 + 待办增强
 
-- [ ] execute / followup 运行、agent 家的 git 快照、验收 diff
-- [ ] 重复任务
-- [ ] 定时 agent（重复 + 指派给 agent）
-- [ ] 快速添加的智能识别
-- [ ] 日历视图
-- [ ] ICS 日历订阅
+- [x] execute / followup 运行、agent 家的 git 快照、验收 diff
+- [x] 重复任务
+- [x] 定时 agent（重复 + 指派给 agent）
+- [x] 快速添加的智能识别
+- [x] 日历视图
+- [x] ICS 日历订阅（尚未在真实的日历应用里订阅验证）
 
 ## 12. 后续加固（初版不做）
 

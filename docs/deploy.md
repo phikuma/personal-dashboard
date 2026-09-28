@@ -77,7 +77,12 @@ sudo -iu pd /srv/pd/deploy/deploy.sh
 
 然后浏览器打开 `https://todo.example.com`，完成邮箱验证码登录后应该能看到应用。
 
-以后做日历订阅（ICS）时，还要给 `/ics/*` 加一条 Bypass 策略，见 ARCHITECTURE.md §8.5。
+**日历订阅要绕过 Access**：日历应用没法完成邮箱验证码登录，Google 日历还是从它自己的服务器来拉。在同一个 Application 里再加一条策略，或者新建一个 Application：
+
+- 路径填 `todo.example.com/ics/`。
+- 策略：Action 选 **Bypass**，Include → Everyone。
+
+链接里的 token 是唯一的防护，泄露了就在设置页「重新生成链接」。验证：`curl -I https://todo.example.com/ics/<token>.ics` 应该返回 200 和 `text/calendar`，而不是跳转到登录页。
 
 ## 6. Bark 提醒
 
@@ -95,6 +100,12 @@ agent 由 `pd-runner` 服务驱动，它自带 Codex 程序，不需要另外安
 登录凭据保存在 `PD_CODEX_HOME`（默认 `/srv/pd/data/codex`）。**不要从其他机器复制 `auth.json` 过来，也不要从备份恢复这个目录**：refresh token 只能用一次，两边共用会互相作废（见 ARCHITECTURE.md §9.8）。以后如果掉线，runner 会通过 Bark 提醒你，回到设置页重新登录即可。
 
 如果服务器配置了 HTTP 代理，runner 已经为 `127.0.0.1` 设置了 `NO_PROXY`，本机的 MCP 请求不会走代理。
+
+**执行任务**：让 agent 执行时，它在 `/srv/pd/data/agent/tasks/<任务 id>/` 里工作，只能写 `data/agent/` 和 `data/agent-env/`，命令不联网，调研走 Codex 自带的网页搜索。每次运行前后 runner 会在 `data/agent` 里各提交一次 git 快照，验收时看到的 diff 就来自这里；要回滚某次运行，直接在这个仓库里 `git revert` 对应的提交。
+
+第一次执行前确认沙箱可用：`journalctl -u pd-runner` 里不应该有 Codex 关于 sandbox / bubblewrap 的警告。Ubuntu 23.10 及以后默认限制非特权 user namespace，如果执行一开始就报权限错误，参考 ARCHITECTURE.md §9.7。
+
+**定时 agent**：重复任务在详情菜单里选「交给 Agent 定时执行」（或者快速添加时带上 `@agent`），到期时 app 的调度器会自动排一次运行，跑完推进到下一次并用 Bark 推送结果。
 
 ## 8. 备份（litestream → R2）
 
