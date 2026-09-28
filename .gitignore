@@ -22,3 +22,6 @@ frontend/dist/
 
 # Parallel work trees
 .worktrees/
+
+# Personal exports dropped in for import (contain private data)
+Dida-backup-*.csv

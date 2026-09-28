@@ -553,6 +553,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/import/dida": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import Dida
+         * @description Import a Dida / TickTick backup CSV; a dry run only reports what it would do.
+         */
+        post: operations["import_dida"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/settings": {
         parameters: {
             query?: never;
@@ -1140,6 +1160,11 @@ export interface components {
             /** File Id */
             file_id: string;
         };
+        /** Body_import_dida */
+        Body_import_dida: {
+            /** File */
+            file: string;
+        };
         /** CalendarEntry */
         CalendarEntry: {
             task: components["schemas"]["TaskOut"];
@@ -1158,6 +1183,42 @@ export interface components {
             next7: number;
             /** Agent */
             agent: number;
+        };
+        /**
+         * DidaImportResult
+         * @description What a Dida / TickTick CSV import did (or, on a dry run, would do).
+         */
+        DidaImportResult: {
+            /** Dry Run */
+            dry_run: boolean;
+            /** Tasks */
+            tasks: number;
+            /** Skipped */
+            skipped: number;
+            /** Open */
+            open: number;
+            /** Done */
+            done: number;
+            /** Wont Do */
+            wont_do: number;
+            /** Subtasks */
+            subtasks: number;
+            /** Notes */
+            notes: number;
+            /** Lists */
+            lists: components["schemas"]["ImportedList"][];
+            /** New Sections */
+            new_sections: number;
+            /** New Tags */
+            new_tags: string[];
+            /** Reminders */
+            reminders: number;
+            /** Repeats */
+            repeats: number;
+            /** Attachments */
+            attachments: number;
+            /** Warnings */
+            warnings: string[];
         };
         /** DiffFile */
         DiffFile: {
@@ -1463,6 +1524,15 @@ export interface components {
              * @default Agent 产出
              */
             to?: string;
+        };
+        /** ImportedList */
+        ImportedList: {
+            /** Name */
+            name: string;
+            /** Tasks */
+            tasks: number;
+            /** Created */
+            created: boolean;
         };
         /** ListCreate */
         ListCreate: {
@@ -3149,6 +3219,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IcsFeedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_dida: {
+        parameters: {
+            query?: {
+                dry_run?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_import_dida"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DidaImportResult"];
                 };
             };
             /** @description Validation Error */

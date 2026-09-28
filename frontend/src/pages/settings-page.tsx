@@ -8,6 +8,7 @@ import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Switch } from "@/components/ui/switch"
 import { AgentSettings } from "@/features/agent/agent-settings"
 import { useSettings, useTestBark, useUpdateSettings } from "@/features/settings/api"
+import { DidaImport } from "@/features/settings/dida-import"
 import { IcsFeeds } from "@/features/settings/ics-feeds"
 import type { Settings, SettingsUpdate } from "@/lib/api/types"
 
@@ -145,6 +146,7 @@ export function SettingsPage() {
 
           <IcsFeeds />
           <AgentSettings />
+          <DidaImport />
         </div>
       </div>
     </div>
