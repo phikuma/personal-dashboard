@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react"
 import { useParams } from "react-router"
-import { ChevronRightIcon, ListPlusIcon, Trash2Icon } from "lucide-react"
+import { ChevronRightIcon, ListIcon, ListPlusIcon, SquareKanbanIcon, Trash2Icon } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 import { ConfirmDialog } from "@/components/confirm-dialog"
@@ -9,14 +9,17 @@ import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Skeleton } from "@/components/ui/skeleton"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { useMediaQuery } from "@/hooks/use-media-query"
-import { useCreateSection, useLists, useSections } from "@/features/lists/api"
+import { useCreateSection, useLists, useSections, useUpdateList } from "@/features/lists/api"
 import { useTags } from "@/features/tags/api"
 import { useEmptyTrash, useTasks, type SmartView, type TaskScope } from "@/features/tasks/api"
+import { KanbanBoard } from "@/features/tasks/kanban-board"
 import { QuickAdd } from "@/features/tasks/quick-add"
 import { TaskDetail } from "@/features/tasks/task-detail"
 import { PlainTaskList, SortableTaskList } from "@/features/tasks/task-list"
 import { useSelectedTask } from "@/features/tasks/use-selected-task"
+import type { TaskList } from "@/lib/api/types"
 
 function DetailPane() {
   const [selectedId, select] = useSelectedTask()
@@ -39,7 +42,16 @@ function DetailPane() {
   )
 }
 
-function PageFrame({ title, count, actions, children }: { title: string; count?: number; actions?: ReactNode; children: ReactNode }) {
+type FrameProps = {
+  title: string
+  count?: number
+  actions?: ReactNode
+  /** Board layouts scroll themselves and use the full width. */
+  fullBleed?: boolean
+  children: ReactNode
+}
+
+function PageFrame({ title, count, actions, fullBleed, children }: FrameProps) {
   return (
     <div className="flex h-full min-h-0">
       <div className="flex min-w-0 flex-1 flex-col">
@@ -49,9 +61,13 @@ function PageFrame({ title, count, actions, children }: { title: string; count?:
           {!!count && <span className="text-sm text-muted-foreground">{count}</span>}
           <div className="ml-auto flex items-center gap-1">{actions}</div>
         </header>
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto max-w-3xl px-3 pb-24 sm:px-6">{children}</div>
-        </div>
+        {fullBleed ? (
+          <div className="min-h-0 flex-1">{children}</div>
+        ) : (
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <div className="mx-auto max-w-3xl px-3 pb-24 sm:px-6">{children}</div>
+          </div>
+        )}
       </div>
       <DetailPane />
     </div>
@@ -128,11 +144,34 @@ export function DateViewPage({ view }: { view: "today" | "tomorrow" | "next7" })
   )
 }
 
-function ListBody({ listId, title }: { listId: string; title: string }) {
-  const scope: TaskScope = { kind: "list", listId }
+function ViewToggle({ list }: { list: TaskList }) {
+  const updateList = useUpdateList()
+  return (
+    <ToggleGroup
+      type="single"
+      size="sm"
+      value={list.view_mode}
+      onValueChange={(value) =>
+        value && updateList.mutate({ id: list.id, body: { view_mode: value as TaskList["view_mode"] } })
+      }
+    >
+      <ToggleGroupItem value="list" aria-label="列表视图" title="列表视图">
+        <ListIcon />
+      </ToggleGroupItem>
+      <ToggleGroupItem value="kanban" aria-label="看板视图" title="看板视图">
+        <SquareKanbanIcon />
+      </ToggleGroupItem>
+    </ToggleGroup>
+  )
+}
+
+function ListBody({ list, title }: { list: TaskList; title: string }) {
+  const scope: TaskScope = { kind: "list", listId: list.id }
+  const kanban = list.view_mode === "kanban"
   const { data: tasks = [], isLoading } = useTasks(scope)
-  const { data: sections = [] } = useSections(listId)
-  const createSection = useCreateSection(listId)
+  const { data: doneTasks = [] } = useTasks(scope, "done", kanban)
+  const { data: sections = [] } = useSections(list.id)
+  const createSection = useCreateSection(list.id)
   const [selectedId, select] = useSelectedTask()
   const [sectionDialogOpen, setSectionDialogOpen] = useState(false)
   const roots = tasks.filter((t) => !t.parent_id)
@@ -141,21 +180,46 @@ function ListBody({ listId, title }: { listId: string; title: string }) {
     <PageFrame
       title={title}
       count={roots.length}
+      fullBleed={kanban}
       actions={
-        <Button variant="ghost" size="icon-sm" title="添加分组" onClick={() => setSectionDialogOpen(true)}>
-          <ListPlusIcon />
-        </Button>
+        <>
+          {!kanban && (
+            <Button variant="ghost" size="icon-sm" title="添加分组" onClick={() => setSectionDialogOpen(true)}>
+              <ListPlusIcon />
+            </Button>
+          )}
+          <ViewToggle list={list} />
+        </>
       }
     >
-      <QuickAdd scope={scope} placeholder={`添加任务至「${title}」，回车保存`} />
-      {isLoading ? (
-        <Loading />
-      ) : tasks.length || sections.length ? (
-        <SortableTaskList tasks={tasks} sections={sections} selectedId={selectedId} onSelect={select} />
+      {kanban ? (
+        isLoading ? (
+          <div className="px-3 sm:px-6">
+            <Loading />
+          </div>
+        ) : (
+          <KanbanBoard
+            listId={list.id}
+            tasks={tasks}
+            doneTasks={doneTasks}
+            sections={sections}
+            selectedId={selectedId}
+            onSelect={select}
+          />
+        )
       ) : (
-        <Empty>没有任务</Empty>
+        <>
+          <QuickAdd scope={scope} placeholder={`添加任务至「${title}」，回车保存`} />
+          {isLoading ? (
+            <Loading />
+          ) : tasks.length || sections.length ? (
+            <SortableTaskList tasks={tasks} sections={sections} selectedId={selectedId} onSelect={select} />
+          ) : (
+            <Empty>没有任务</Empty>
+          )}
+          <CompletedSection scope={scope} />
+        </>
       )}
-      <CompletedSection scope={scope} />
       <NameDialog
         open={sectionDialogOpen}
         onOpenChange={setSectionDialogOpen}
@@ -171,7 +235,7 @@ export function InboxPage() {
   const { data: lists } = useLists()
   const inbox = lists?.find((l) => l.is_inbox)
   if (!inbox) return <PageFrame title="收集箱">{lists ? <Empty>找不到收集箱</Empty> : <Loading />}</PageFrame>
-  return <ListBody listId={inbox.id} title="收集箱" />
+  return <ListBody list={inbox} title="收集箱" />
 }
 
 export function ListPage() {
@@ -179,7 +243,7 @@ export function ListPage() {
   const { data: lists } = useLists()
   const list = lists?.find((l) => l.id === listId)
   if (!list) return <PageFrame title="清单">{lists ? <Empty>找不到这个清单</Empty> : <Loading />}</PageFrame>
-  return <ListBody key={list.id} listId={list.id} title={list.is_inbox ? "收集箱" : list.name} />
+  return <ListBody key={list.id} list={list} title={list.is_inbox ? "收集箱" : list.name} />
 }
 
 export function TagPage() {

@@ -8,8 +8,10 @@ import type {
   ListMove,
   ListUpdate,
   MoveBody,
+  Section,
   SectionCreate,
   SectionUpdate,
+  TaskList,
 } from "@/lib/api/types"
 import { invalidateTaskData } from "@/features/tasks/api"
 
@@ -50,11 +52,21 @@ export function useCreateList() {
 }
 
 export function useUpdateList() {
-  const invalidate = useInvalidate("lists")
+  const qc = useQueryClient()
   return useMutation({
     mutationFn: ({ id, body }: { id: string; body: ListUpdate }) =>
       unwrap(api.PATCH("/api/v1/lists/{id}", { params: { path: { id } }, body })),
-    onSettled: invalidate,
+    onMutate: async ({ id, body }) => {
+      await qc.cancelQueries({ queryKey: ["lists"] })
+      const previous = qc.getQueryData<TaskList[]>(["lists"])
+      const { archived: _archived, ...fields } = body
+      qc.setQueryData<TaskList[]>(["lists"], (old) =>
+        old?.map((l) => (l.id === id ? ({ ...l, ...fields } as TaskList) : l)),
+      )
+      return { previous }
+    },
+    onError: (_err, _vars, ctx) => ctx?.previous && qc.setQueryData(["lists"], ctx.previous),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["lists"] }),
   })
 }
 
@@ -130,11 +142,19 @@ export function useDeleteSection() {
   })
 }
 
+/** `reordered` is the list's full section array in its new order, shown until the server confirms. */
 export function useMoveSection() {
-  const invalidate = useInvalidate("sections")
+  const qc = useQueryClient()
   return useMutation({
-    mutationFn: ({ id, body }: { id: string; body: MoveBody }) =>
+    mutationFn: ({ id, body }: { id: string; body: MoveBody; listId: string; reordered: Section[] }) =>
       unwrap(api.POST("/api/v1/sections/{id}/move", { params: { path: { id } }, body })),
-    onSettled: invalidate,
+    onMutate: async ({ listId, reordered }) => {
+      await qc.cancelQueries({ queryKey: ["sections", listId] })
+      const previous = qc.getQueryData<Section[]>(["sections", listId])
+      qc.setQueryData(["sections", listId], reordered)
+      return { previous, listId }
+    },
+    onError: (_err, _vars, ctx) => ctx?.previous && qc.setQueryData(["sections", ctx.listId], ctx.previous),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["sections"] }),
   })
 }
