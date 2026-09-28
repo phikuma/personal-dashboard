@@ -1,0 +1,88 @@
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from sqlalchemy import select
+from sqlalchemy.orm import sessionmaker
+
+from app.api import folders, lists, sections, settings, tags, tasks, views
+from app.core.config import Config, config
+from app.core.db import SessionLocal, make_engine
+from app.models import Settings, TaskList
+from app.services.ordering import container, key_for
+from app.services.scheduler import start_scheduler
+
+
+def ensure_defaults(factory):
+    with factory() as db:
+        if db.get(Settings, 1) is None:
+            db.add(Settings(id=1))
+        if db.scalar(select(TaskList).where(TaskList.is_inbox.is_(True))) is None:
+            db.add(
+                TaskList(
+                    name="收集箱",
+                    is_inbox=True,
+                    sort_key=key_for(db, TaskList, container(TaskList, folder_id=None)),
+                )
+            )
+        db.commit()
+
+
+def create_app(app_config: Config | None = None, session_factory=None):
+    settings_config = app_config or config
+    if session_factory is None:
+        session_factory = (
+            SessionLocal
+            if app_config is None
+            else sessionmaker(make_engine(settings_config.db_url), expire_on_commit=False)
+        )
+
+    @asynccontextmanager
+    async def lifespan(app):
+        if settings_config.database_url is None:
+            settings_config.data_dir.mkdir(parents=True, exist_ok=True)
+        ensure_defaults(session_factory)
+        scheduler = (
+            start_scheduler(session_factory, settings_config)
+            if settings_config.scheduler_enabled
+            else None
+        )
+        try:
+            yield
+        finally:
+            if scheduler:
+                scheduler.shutdown(wait=True)
+
+    app = FastAPI(
+        title="Personal Dashboard",
+        lifespan=lifespan,
+        generate_unique_id_function=lambda route: route.name,
+    )
+    app.state.config = settings_config
+    app.state.session_factory = session_factory
+    for router in (
+        settings.router,
+        folders.router,
+        lists.router,
+        sections.router,
+        tasks.router,
+        tags.router,
+        views.router,
+    ):
+        app.include_router(router, prefix="/api/v1")
+    dist = settings_config.frontend_dist.resolve()
+    if dist.is_dir():
+
+        @app.get("/{path:path}", include_in_schema=False, response_model=None)
+        def spa(path: str):
+            if path.startswith("api"):
+                raise HTTPException(404, "Not found")
+            file = (dist / path).resolve()
+            if file.is_relative_to(dist) and file.is_file():
+                return FileResponse(file)
+            return FileResponse(dist / "index.html")
+
+    return app
+
+
+app = create_app()

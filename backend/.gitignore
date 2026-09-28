@@ -1,0 +1,9 @@
+.venv/
+.uv-cache/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.migration-build/
+*.db
+*.db-shm
+*.db-wal

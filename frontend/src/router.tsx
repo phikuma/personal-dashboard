@@ -1,0 +1,34 @@
+import { Navigate, createBrowserRouter } from "react-router"
+
+import { AppLayout } from "@/components/layout/app-layout"
+import { SettingsPage } from "@/pages/settings-page"
+import {
+  CompletedPage,
+  DateViewPage,
+  InboxPage,
+  ListPage,
+  TagPage,
+  TrashPage,
+} from "@/pages/task-page"
+import { TaskRedirect } from "@/pages/task-redirect"
+
+export const router = createBrowserRouter([
+  {
+    path: "/",
+    element: <AppLayout />,
+    children: [
+      { index: true, element: <Navigate to="/today" replace /> },
+      { path: "today", element: <DateViewPage key="today" view="today" /> },
+      { path: "tomorrow", element: <DateViewPage key="tomorrow" view="tomorrow" /> },
+      { path: "next7", element: <DateViewPage key="next7" view="next7" /> },
+      { path: "inbox", element: <InboxPage /> },
+      { path: "lists/:listId", element: <ListPage /> },
+      { path: "tags/:tagId", element: <TagPage /> },
+      { path: "completed", element: <CompletedPage /> },
+      { path: "trash", element: <TrashPage /> },
+      { path: "tasks/:taskId", element: <TaskRedirect /> },
+      { path: "settings", element: <SettingsPage /> },
+      { path: "*", element: <Navigate to="/today" replace /> },
+    ],
+  },
+])
