@@ -44,15 +44,26 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 bwrap --unshare-user --ro-bind / / true && echo ok
 ```
 
-输出 `ok` 就行。报 `Operation not permitted` 的话：
+输出 `ok` 就行。报 `Operation not permitted` 或 `setting up uid map: Permission denied` 的话：
 
 - OpenVZ/LXC 类的 VPS 不支持，需要换 KVM 的。
-- Ubuntu 23.10 及以后默认用 AppArmor 限制非特权 user namespace，可以关掉这个限制（会放宽整台机器的一项加固，单用户自用的机器可以接受）：
+- Ubuntu 23.10 及以后默认用 AppArmor 限制非特权 user namespace。只给 bwrap 放行，其他程序仍受限制（Ubuntu 24.04 上已实测）：
 
   ```sh
-  echo 'kernel.apparmor_restrict_unprivileged_userns=0' | sudo tee /etc/sysctl.d/60-userns.conf
-  sudo sysctl --system
+  sudo tee /etc/apparmor.d/bwrap <<'EOF'
+  abi <abi/4.0>,
+  include <tunables/global>
+
+  profile bwrap /usr/bin/bwrap flags=(unconfined) {
+    userns,
+
+    include if exists <local/bwrap>
+  }
+  EOF
+  sudo apparmor_parser -r /etc/apparmor.d/bwrap
   ```
+
+  Codex 优先用系统的 `/usr/bin/bwrap`，所以前面的 `apt install bubblewrap` 不能省。
 
 ## 3. 配置和 systemd 服务
 
