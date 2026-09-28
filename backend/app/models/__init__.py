@@ -1,3 +1,4 @@
+from app.models.focus import FocusSession, FocusTimer
 from app.models.folders import Folder
 from app.models.lists import TaskList
 from app.models.reminders import Reminder
@@ -6,4 +7,15 @@ from app.models.settings import Settings
 from app.models.tags import Tag, task_tags
 from app.models.tasks import Task
 
-__all__ = ["Folder", "TaskList", "Reminder", "Section", "Settings", "Tag", "Task", "task_tags"]
+__all__ = [
+    "FocusSession",
+    "FocusTimer",
+    "Folder",
+    "TaskList",
+    "Reminder",
+    "Section",
+    "Settings",
+    "Tag",
+    "Task",
+    "task_tags",
+]

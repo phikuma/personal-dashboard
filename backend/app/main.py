@@ -5,10 +5,11 @@ from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
-from app.api import folders, lists, sections, settings, tags, tasks, views
+from app.api import focus, folders, lists, sections, settings, tags, tasks, views
 from app.core.config import Config, config
 from app.core.db import SessionLocal, make_engine
 from app.models import Settings, TaskList
+from app.services.focus import tick as focus_tick
 from app.services.ordering import container, key_for
 from app.services.scheduler import start_scheduler
 
@@ -47,7 +48,9 @@ def create_app(app_config: Config | None = None, session_factory=None):
             if settings_config.scheduler_enabled
             else None
         )
+        app.state.scheduler = scheduler
         try:
+            focus_tick(session_factory, settings_config, scheduler)
             yield
         finally:
             if scheduler:
@@ -58,10 +61,12 @@ def create_app(app_config: Config | None = None, session_factory=None):
         lifespan=lifespan,
         generate_unique_id_function=lambda route: route.name,
     )
+    app.state.scheduler = None
     app.state.config = settings_config
     app.state.session_factory = session_factory
     for router in (
         settings.router,
+        focus.router,
         folders.router,
         lists.router,
         sections.router,

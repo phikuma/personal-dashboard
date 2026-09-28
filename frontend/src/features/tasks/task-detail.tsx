@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from "react"
 import { format } from "date-fns"
+import { useNavigate } from "react-router"
+import { toast } from "sonner"
 import {
   ArrowUpLeftIcon,
   InboxIcon,
   ListIcon,
   MoreHorizontalIcon,
   RotateCcwIcon,
+  TimerIcon,
   Trash2Icon,
   XIcon,
 } from "lucide-react"
@@ -23,6 +26,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useFocusActions, useFocusStats } from "@/features/focus/api"
+import { formatDuration } from "@/features/focus/use-focus-clock"
 import { useLists } from "@/features/lists/api"
 import { useDeleteTask, useMoveTask, useRestoreTask, useTask, useUpdateTask } from "@/features/tasks/api"
 import { DatePicker } from "@/features/tasks/date-picker"
@@ -95,6 +100,9 @@ function DetailBody({ task }: { task: Task }) {
   const moveTask = useMoveTask()
   const deleteTask = useDeleteTask()
   const restoreTask = useRestoreTask()
+  const { start: startFocus } = useFocusActions()
+  const { data: focus } = useFocusStats(task.id)
+  const navigate = useNavigate()
   const trashed = !!task.deleted_at
   const update = (body: TaskUpdate) => updateTask.mutate({ id: task.id, body })
   const list = lists.find((l) => l.id === task.list_id)
@@ -125,6 +133,18 @@ function DetailBody({ task }: { task: Task }) {
                 </DropdownMenuItem>
               ) : (
                 <>
+                  <DropdownMenuItem
+                    disabled={task.status !== "open"}
+                    onSelect={() =>
+                      startFocus.mutate(
+                        { mode: "pomodoro", task_id: task.id },
+                        { onSuccess: () => navigate("/focus"), onError: (err) => toast.error(err.message) },
+                      )
+                    }
+                  >
+                    <TimerIcon />
+                    开始专注
+                  </DropdownMenuItem>
                   {!task.parent_id && (
                     <DropdownMenuSub>
                       <DropdownMenuSubTrigger>
@@ -210,6 +230,13 @@ function DetailBody({ task }: { task: Task }) {
           {list?.is_inbox ? <InboxIcon className="size-3.5" /> : <ListIcon className="size-3.5" />}
           {list ? (list.is_inbox ? "收集箱" : list.name) : ""}
         </span>
+        {!!focus?.task_focus_seconds && (
+          <span className="flex items-center gap-1" title="累计专注">
+            <TimerIcon className="size-3.5" />
+            {focus.task_pomos ? `${focus.task_pomos} 个番茄 · ` : ""}
+            {formatDuration(focus.task_focus_seconds)}
+          </span>
+        )}
         <span>
           {task.completed_at
             ? `完成于 ${format(new Date(task.completed_at), "M月d日 HH:mm")}`

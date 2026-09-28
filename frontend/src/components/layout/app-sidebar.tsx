@@ -15,6 +15,7 @@ import {
   SquareKanbanIcon,
   SunIcon,
   SunriseIcon,
+  TimerIcon,
   Trash2Icon,
   type LucideIcon,
 } from "lucide-react"
@@ -45,6 +46,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { NameDialog } from "@/components/name-dialog"
 import { useViewCounts } from "@/features/tasks/api"
+import { FocusNavBadge } from "@/features/focus/focus-indicators"
 import { useCreateFolder, useFolders, useLists } from "@/features/lists/api"
 import { useTags } from "@/features/tags/api"
 import { ListDialog } from "@/features/lists/list-dialog"
@@ -115,6 +117,10 @@ export function AppSidebar() {
                   {!!item.count && <SidebarMenuBadge>{item.count}</SidebarMenuBadge>}
                 </SidebarMenuItem>
               ))}
+              <SidebarMenuItem>
+                <NavItemLink item={{ to: "/focus", label: "番茄专注", icon: TimerIcon }} />
+                <FocusNavBadge />
+              </SidebarMenuItem>
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>

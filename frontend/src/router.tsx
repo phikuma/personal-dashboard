@@ -1,6 +1,7 @@
 import { Navigate, createBrowserRouter } from "react-router"
 
 import { AppLayout } from "@/components/layout/app-layout"
+import { FocusPage } from "@/pages/focus-page"
 import { SettingsPage } from "@/pages/settings-page"
 import {
   CompletedPage,
@@ -26,6 +27,7 @@ export const router = createBrowserRouter([
       { path: "tags/:tagId", element: <TagPage /> },
       { path: "completed", element: <CompletedPage /> },
       { path: "trash", element: <TrashPage /> },
+      { path: "focus", element: <FocusPage /> },
       { path: "tasks/:taskId", element: <TaskRedirect /> },
       { path: "settings", element: <SettingsPage /> },
       { path: "*", element: <Navigate to="/today" replace /> },
