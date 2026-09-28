@@ -19,6 +19,7 @@ import {
   SunIcon,
   SunriseIcon,
   TimerIcon,
+  HistoryIcon,
   Trash2Icon,
   type LucideIcon,
 } from "lucide-react"
@@ -137,6 +138,9 @@ export function AppSidebar() {
               <SidebarMenuItem>
                 <NavItemLink item={{ to: "/focus", label: "番茄专注", icon: TimerIcon }} />
                 <FocusNavBadge />
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <NavItemLink item={{ to: "/review", label: "回顾", icon: HistoryIcon }} />
               </SidebarMenuItem>
             </SidebarMenu>
           </SidebarGroupContent>

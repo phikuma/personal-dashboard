@@ -89,7 +89,8 @@ def apply(db, task, data):
     if not any((task.start_date, task.due_date, task.start_at, task.due_at)):
         task.repeat_rule = None
     if "status" in data:
-        task.completed_at = utcnow() if task.status == "done" else None
+        # Closing time for done and won't-do alike; the review page places both by it.
+        task.completed_at = utcnow() if task.status in ("done", "wont_do") else None
     if tags is not None:
         task.tags = [get(db, Tag, id) for id in dict.fromkeys(tags)]
     if reminders is not None:

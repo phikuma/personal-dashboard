@@ -64,6 +64,7 @@ export function invalidateTaskData(qc: QueryClient) {
     qc.invalidateQueries({ queryKey: ["views", "counts"] }),
     qc.invalidateQueries({ queryKey: ["lists"] }),
     qc.invalidateQueries({ queryKey: ["calendar"] }),
+    qc.invalidateQueries({ queryKey: ["review"] }),
   ])
 }
 

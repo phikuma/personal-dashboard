@@ -264,7 +264,7 @@ function DetailBody({ task }: { task: Task }) {
         )}
         <span>
           {task.completed_at
-            ? `完成于 ${format(new Date(task.completed_at), "M月d日 HH:mm")}`
+            ? `${task.status === "wont_do" ? "放弃于" : "完成于"} ${format(new Date(task.completed_at), "M月d日 HH:mm")}`
             : `创建于 ${format(new Date(task.created_at), "M月d日 HH:mm")}`}
         </span>
       </div>

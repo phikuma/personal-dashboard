@@ -850,6 +850,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Review
+         * @description Closed tasks, repeat occurrences, focus and agent runs in [start, end), by local day.
+         */
+        get: operations["get_review"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/lists/{list_id}/sections": {
         parameters: {
             query?: never;
@@ -1664,6 +1684,127 @@ export interface components {
              * @default true
              */
             ok: boolean;
+        };
+        /** Review */
+        Review: {
+            /**
+             * Start
+             * Format: date
+             */
+            start: string;
+            /**
+             * End
+             * Format: date
+             */
+            end: string;
+            totals: components["schemas"]["ReviewTotals"];
+            /** Lists */
+            lists: components["schemas"]["ReviewList"][];
+            /** Days */
+            days: components["schemas"]["ReviewDay"][];
+        };
+        /** ReviewDay */
+        ReviewDay: {
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** Items */
+            items: components["schemas"]["ReviewItem"][];
+            /** Created */
+            created: number;
+            /** Focus Seconds */
+            focus_seconds: number;
+            /** Pomos */
+            pomos: number;
+            /** Focus */
+            focus: components["schemas"]["ReviewFocus"][];
+            /** Runs */
+            runs: components["schemas"]["ReviewRun"][];
+        };
+        /** ReviewFocus */
+        ReviewFocus: {
+            /** Task Id */
+            task_id: string | null;
+            /** Title */
+            title: string | null;
+            /** Seconds */
+            seconds: number;
+            /** Pomos */
+            pomos: number;
+        };
+        /**
+         * ReviewItem
+         * @description A task closed in the range. `repeat` is one occurrence of a series that moved on.
+         */
+        ReviewItem: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "done" | "wont_do" | "repeat";
+            /** Task Id */
+            task_id: string;
+            /** Title */
+            title: string;
+            /** List Id */
+            list_id: string;
+            /** List Name */
+            list_name: string;
+            /** Parent Title */
+            parent_title: string | null;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+        };
+        /** ReviewList */
+        ReviewList: {
+            /** List Id */
+            list_id: string;
+            /** Name */
+            name: string;
+            /** Count */
+            count: number;
+        };
+        /** ReviewRun */
+        ReviewRun: {
+            /** Id */
+            id: string;
+            /** Task Id */
+            task_id: string;
+            /** Task Title */
+            task_title: string;
+            /** Kind */
+            kind: string;
+            /** Status */
+            status: string;
+            /** Summary */
+            summary: string | null;
+            /**
+             * Finished At
+             * Format: date-time
+             */
+            finished_at: string;
+        };
+        /** ReviewTotals */
+        ReviewTotals: {
+            /** Done */
+            done: number;
+            /** Wont Do */
+            wont_do: number;
+            /** Repeat */
+            repeat: number;
+            /** Created */
+            created: number;
+            /** Focus Seconds */
+            focus_seconds: number;
+            /** Pomos */
+            pomos: number;
+            /** Runs */
+            runs: number;
         };
         /** RunDiff */
         RunDiff: {
@@ -3842,6 +3983,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ListOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_review: {
+        parameters: {
+            query: {
+                start: string;
+                end: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Review"];
                 };
             };
             /** @description Validation Error */
