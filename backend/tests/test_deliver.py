@@ -40,7 +40,8 @@ def test_deliver_copies_attaches_and_awaits_review(api, config, factory, monkeyp
     assert (current["assignee"], current["agent_state"]) == ("agent", "awaiting_review")
     run = api.get("/agent/runs", task_id=task["id"])[0]
     assert (run["kind"], run["status"]) == ("deliver", "succeeded")
-    assert run["result"]["summary"] == "写完了" and run["result"]["files"] == result["delivered"]
+    assert run["result"]["summary"] == "写完了" and run["result"]["files"] == []
+    assert run["result"]["delivered"] == result["delivered"]
     assert pushes[0][0][1:3] == ("交付：季度/报告", "写完了")
     assert pushes[0][1] == {"group": "agent", "path": f"/tasks/{task['id']}"}
     # Delivering again keeps both copies.

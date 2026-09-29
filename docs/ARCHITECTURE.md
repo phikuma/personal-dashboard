@@ -559,7 +559,7 @@ data/
 
 runner 保存结果时，给 `related` 补上任务标题（找不到的丢掉），另加 `applied`，记录实际写进任务的内容：`priority`、`due_date`、`tag_ids`、`subtask_ids`、`content_block`。前端靠它区分「已补充」和「建议」，并实现撤销。
 
-执行（`execute` / `followup` / `scheduled`）：
+定时执行（`scheduled`）：
 
 ```json
 {
@@ -571,6 +571,8 @@ runner 保存结果时，给 `related` 补上任务标题（找不到的丢掉�
   "next_steps": ["建议的后续待办，可以一键采纳为子任务"]
 }
 ```
+
+交给 Agent 和追问（`execute` / `followup`）**不用 schema**：这些对话之后会在 Codex 客户端里接着聊，套 schema 的话客户端里看到的全是 JSON，而且 schema 要求写在线程的开发者指令里，会一直跟着这个线程。它们像正常对话一样用 Markdown 回复，第一行一句话说结果。runner 把回复整理成同样的结构：`report` 是整段回复，`summary` 取第一行（去掉 Markdown 标记），`delivered` 是这一轮里通过 `deliver` 挂到任务上的云盘文件；有交付时 `outcome` 为 `done`，否则为空，面板上显示「已回复」。`deliver` 运行的结果也是这个结构。
 
 ### 9.4 agent 的家
 
@@ -623,10 +625,10 @@ Codex Python SDK（`openai-codex`）自带 Codex 程序，服务器上不需要�
   - 环境变量加 `NO_PROXY=127.0.0.1,localhost`：机器上有 HTTP 代理时，Codex 连本机地址也会走代理，返回 502（已实测）。
 - **每个 thread**：`approval_mode=deny_all`（不审批，越界的操作直接失败，由 agent 自己换办法），`cwd` 为任务工作区。
   - 完善（refine）：`sandbox=read_only`，只读不写。
-  - 执行（`execute` / `followup` / `scheduled`）：`sandbox=workspace_write`。SDK 的沙箱预设不能带额外的可写目录，所以可写目录在启动时用 `sandbox_workspace_write.writable_roots` 设为 `agent/` 和 `agent-env/`。命令目前不联网，M5 会打开（§9.10）；调研用 Codex 自带的网页搜索（`web_search="live"`，已实测）。
+  - 执行（`execute` / `followup` / `scheduled`）：可写，可写目录是 `agent/` 和 `agent-env/`。每个 turn 传完整的 `sandboxPolicy`，打开联网（§9.10）；网页搜索是 `web_search="live"`（已实测）。
   - 执行时恢复之前的 thread（比如完善时开的）：thread 本身是只读创建的，turn 上再传 `sandbox=workspace_write` 就能写（已实测）。
   - uv、npm、pip 的缓存目录通过环境变量指向 `agent-env/`，避免写到沙箱外面。
-- **每个 turn**：完善和执行都用 `output_schema` 约束输出（schema 和提示词在 `backend/app/runner/prompts.py`）。
+- **每个 turn**：完善和定时执行用 `output_schema` 约束输出；交给 Agent 和追问是自由格式（§9.3）。schema 和提示词在 `backend/app/runner/prompts.py`。
 
 Codex 沙箱依赖 bubblewrap 和非特权 user namespace。KVM 虚拟化的 VPS 一般可用，OpenVZ/LXC 类的可能不行；Ubuntu 23.10 以后默认用 AppArmor 限制这个功能，需要单独给 `/usr/bin/bwrap` 放行（见[部署手册](deploy.md)）。Codex 用的是系统的 bwrap，不是自带的。条件不满足时 Codex 启动会给出警告。
 
@@ -669,7 +671,7 @@ agent 分两层。单条任务的细节在待办里完善；整件事交出去�
 2. **runner 开工**：
    - 在 `tasks/<task-id>/` 写 `HANDOFF.md`：任务、描述、子任务、附件路径、补充要求，以及怎么交付；
    - 找到这个任务的 Codex 项目（按 `metadata.pd_task_id`），没有就用 `project/create` 新建，项目名是任务标题。项目在客户端里删掉后，它的 idempotency key 不能再用，所以每次新建都用新的 key；
-   - 在项目里新开 thread（`thread/start` 带 `projectId`），按 HANDOFF.md 做第一轮，结束后照常进入「待验收」，并推送 Bark。
+   - 在项目里新开 thread（`thread/start` 带 `projectId`），按 HANDOFF.md 做第一轮，结束后照常进入「待验收」，并推送 Bark。回复是普通 Markdown，不套 schema（§9.3），所以在客户端里接着聊也是正常对话。
 3. **你接着做**：在 ChatGPT 桌面版「设置 → Connections」里添加这台服务器（SSH 直连，用户 `pd`，用你 Mac 上的密钥），打开项目「任务标题」。runner 开的那段对话和已经产出的文件都在里面，可以接着聊。
 4. **交回来**：agent 定稿后调用 MCP 工具 `deliver(task_id, files, summary)`：
    - 文件可以写绝对路径、相对任务文件夹或相对 agent 家的路径，只能是 agent 家里的文件；
@@ -680,7 +682,7 @@ agent 分两层。单条任务的细节在待办里完善；整件事交出去�
 
 **一个 app-server，多个客户端**
 
-- 服务器上跑一个常驻的 Codex app-server：`pd-codex.service` 运行 `python -m app.runner.daemon`。它用 `app.runner.codex_adapter` 里同一套环境变量和 `-c` 配置（todo MCP、可写目录、联网、网页搜索），然后 exec `codex app-server --listen unix://`。socket 在 `PD_CODEX_HOME/app-server-control/app-server-control.sock`。
+- 服务器上跑一个常驻的 Codex app-server：`pd-codex.service` 运行 `python -m app.runner.daemon`。它用 `app.runner.codex_settings` 里同一套环境变量和 `-c` 配置（todo MCP、可写目录、联网、网页搜索），然后 exec `codex app-server --listen unix://`。socket 在 `PD_CODEX_HOME/app-server-control/app-server-control.sock`。
 - 这个 socket 上跑的是 WebSocket（每条 JSON-RPC 一个文本帧），`codex app-server proxy` 只是原样转发字节；Python SDK 只会通过子进程的 stdio 收发按行分隔的 JSON。所以 runner（`PD_CODEX_DAEMON=true`）让 SDK 启动 `python -m app.runner.codex_bridge <socket>`，由它在两者之间转换。
 - 桌面版通过 SSH 登录 `pd` 用户，在服务器上运行 `codex`。为了让它连上同一个进程：`/home/pd/.codex` 链接到 `PD_CODEX_HOME`，`/usr/local/bin/codex` 链接到 runner 用的同一个 codex。
 - 好处：
@@ -688,7 +690,7 @@ agent 分两层。单条任务的细节在待办里完善；整件事交出去�
   - runner 的对话和项目在客户端里直接能看到、接着聊；
   - 客户端发起的对话也能用 todo MCP（包括 `deliver`），因为 MCP 注册在这个进程的启动参数里；
   - 这个进程不是 `codex app-server daemon` 管理的，不会自己更新；Codex 跟着 `openai-codex` 依赖一起升级。
-- 部署脚本只在 `uv.lock`、`daemon.py` 或 `codex_adapter.py` 变化时重启 `pd-codex`，因为重启会打断客户端里正在进行的对话。
+- 部署脚本只在 `uv.lock`、`daemon.py` 或 `codex_settings.py` 变化时重启 `pd-codex`，因为重启会打断客户端里正在进行的对话。
 - 已验证（2026-09，服务器上，用临时的 `CODEX_HOME`）：
   - 两个客户端连同一个进程，一个建的项目另一个马上能列出来；
   - 同一个 key 重复 `project/create` 返回同一个项目；`thread/start` 带 `projectId` 可以把新对话放进项目；

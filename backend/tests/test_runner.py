@@ -11,10 +11,11 @@ from app.models import AgentRun, Task
 from app.runner.codex_adapter import TurnOutcome
 from app.runner.main import Runner
 from app.runner.prompts import (
-    EXECUTE_INSTRUCTIONS,
     EXECUTE_SCHEMA,
+    HANDOFF_INSTRUCTIONS,
     REFINE_INSTRUCTIONS,
     REFINE_SCHEMA,
+    SCHEDULED_INSTRUCTIONS,
 )
 from app.runner.workspace import ensure_home, git
 from app.schemas.agent import ExecuteResult, RefineOutput
@@ -353,7 +354,7 @@ def test_shutdown_during_notification_preserves_result(api, factory, config):
     run = api.post(f"/tasks/{api.task()['id']}/agent/execute")
 
     async def scenario():
-        outcome = TurnOutcome("thread-1", "completed", json.dumps(EXECUTION))
+        outcome = TurnOutcome("thread-1", "completed", REPLY)
         runner = Runner(factory, config, FakeAdapter(outcome))
         await runner.start()
         notifying = asyncio.Event()
@@ -368,7 +369,7 @@ def test_shutdown_during_notification_preserves_result(api, factory, config):
         await runner.close()
         with factory() as db:
             saved = db.get(AgentRun, run["id"])
-            assert saved.status == "succeeded" and saved.result == EXECUTION
+            assert saved.status == "succeeded" and saved.result["report"] == REPLY
 
     asyncio.run(scenario())
 
@@ -381,6 +382,8 @@ EXECUTION = {
     "questions": [],
     "next_steps": [],
 }
+
+REPLY = "**已整理资料**，报告在 report.md。\n\n## 做了什么\n- 查了三个来源"
 
 
 @pytest.mark.parametrize("kind", ["execute", "followup", "scheduled"])
@@ -402,7 +405,8 @@ def test_execution_result_and_snapshots(api, factory, config, monkeypatch, kind)
     api.patch("/settings", bark_url="https://bark.example/key")
     calls = []
     monkeypatch.setattr("app.services.bark.send", lambda *a, **kw: calls.append((a, kw)))
-    adapter = FakeAdapter(TurnOutcome("execution-thread", "completed", json.dumps(EXECUTION)))
+    text = json.dumps(EXECUTION) if kind == "scheduled" else REPLY
+    adapter = FakeAdapter(TurnOutcome("execution-thread", "completed", text))
     adapter.write_files = True
     scheduled = []
 
@@ -431,15 +435,26 @@ def test_execution_result_and_snapshots(api, factory, config, monkeypatch, kind)
     else:
         assert call["project_id"] is None
     assert call["sandbox"] == Sandbox.workspace_write and call["effort"] == "high"
-    assert call["instructions"] == EXECUTE_INSTRUCTIONS and call["schema"] == EXECUTE_SCHEMA
-    if kind == "execute":
-        assert "任务内容" in call["prompt"] and "请列出来源" in call["prompt"]
-    elif kind == "followup":
-        assert "请列出来源" in call["prompt"] and "schema" in call["prompt"]
-    else:
+    if kind == "scheduled":
+        assert call["instructions"] == SCHEDULED_INSTRUCTIONS and call["schema"] == EXECUTE_SCHEMA
         assert "2026-09-28" in call["prompt"] and "notes.md" in call["prompt"]
+        expected = {**EXECUTION, "delivered": []}
+    else:
+        assert call["instructions"] == HANDOFF_INSTRUCTIONS and call["schema"] is None
+        assert "请列出来源" in call["prompt"] and "schema" not in call["prompt"]
+        expected = {
+            "summary": "已整理资料，报告在 report.md。",
+            "outcome": None,
+            "report": REPLY,
+            "files": [],
+            "questions": [],
+            "next_steps": [],
+            "delivered": [],
+        }
+    if kind == "execute":
+        assert "任务内容" in call["prompt"]
     saved = api.get(f"/agent/runs/{run_id}")
-    assert saved["result"] == EXECUTION and saved["status"] == "succeeded"
+    assert saved["result"] == expected and saved["status"] == "succeeded"
     assert saved["commit_before"] and saved["commit_after"] != saved["commit_before"]
     assert saved["thread_id"] == "execution-thread"
     current = api.get(f"/tasks/{task['id']}")
@@ -447,10 +462,11 @@ def test_execution_result_and_snapshots(api, factory, config, monkeypatch, kind)
     assert current["agent_state"] == (None if kind == "scheduled" else "awaiting_review")
     diff = api.get(f"/agent/runs/{run_id}/diff")
     assert diff["files"][0]["path"] == f"tasks/{task['id']}/report.md"
-    assert calls[0][0][1:3] == ("执行完成：测试分析", EXECUTION["summary"])
+    label = "执行完成" if kind == "scheduled" else "Agent 回复"
+    assert calls[0][0][1:3] == (f"{label}：测试分析", expected["summary"])
     assert calls[0][1] == {"group": "agent", "path": f"/tasks/{task['id']}"}
     assert scheduled == ([run_id] if kind == "scheduled" else [])
-    assert set(EXECUTE_SCHEMA["required"]) == set(ExecuteResult.model_fields)
+    assert set(EXECUTE_SCHEMA["required"]) == set(ExecuteResult.model_fields) - {"delivered"}
 
 
 @pytest.mark.parametrize(
@@ -466,7 +482,7 @@ def test_execution_failure_snapshots(api, factory, config, monkeypatch, failure)
     adapter.write_files = True
     adapter.wait_cancel = failure == "cancelled"
     if failure == "invalid":
-        adapter.outcome = TurnOutcome("failed-thread", "completed", "{}")
+        adapter.outcome = TurnOutcome("failed-thread", "completed", "  \n")
     entered = asyncio.Event()
     original = adapter.run_turn
 
@@ -614,3 +630,37 @@ def test_shutdown_during_snapshot_finishes_run(api, factory, config, monkeypatch
     assert saved["status"] == "cancelled"
     assert saved["commit_before"] and saved["commit_after"]
     assert api.get(f"/tasks/{task['id']}")["agent_state"] == "awaiting_review"
+
+
+def test_hand_over_reply_counts_deliveries(api, factory, config, monkeypatch):
+    from app.mcp import TodoTools
+
+    task = api.task("写报告")
+    old = config.data_dir / "agent" / "tasks" / task["id"]
+    old.mkdir(parents=True)
+    (old / "old.md").write_text("早先交付的")
+    TodoTools(factory, config).deliver(task["id"], ["old.md"], "上一版")
+    run = api.post(f"/tasks/{task['id']}/agent/execute")
+    api.patch("/settings", bark_url="https://bark.example/key")
+    calls = []
+    monkeypatch.setattr("app.services.bark.send", lambda *a, **kw: calls.append((a, kw)))
+
+    class Delivering(FakeAdapter):
+        async def run_turn(self, **kwargs):
+            (kwargs["cwd"] / "report.md").write_text("报告")
+            TodoTools(factory, config).deliver(task["id"], ["report.md"], "写完了")
+            return TurnOutcome("t", "completed", "# 报告写完了\n\n见附件。")
+
+    async def scenario():
+        runner = Runner(factory, config, Delivering())
+        await runner.start()
+        await runner.execute(runner.claim())
+        await runner.close()
+
+    asyncio.run(scenario())
+    result = api.get(f"/agent/runs/{run['id']}")["result"]
+    assert (result["summary"], result["outcome"]) == ("报告写完了", "done")
+    assert result["delivered"] == ["Agent 产出/写报告/report.md"]
+    assert calls[-1][0][1:3] == ("已交付：写报告", "报告写完了")
+    kinds = [r["kind"] for r in api.get("/agent/runs", task_id=task["id"])]
+    assert kinds == ["execute", "deliver"]

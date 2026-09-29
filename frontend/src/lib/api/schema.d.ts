@@ -1472,15 +1472,16 @@ export interface components {
              */
             kind: "project" | "system" | "org" | "person" | "topic";
         };
-        /** ExecuteResult */
+        /**
+         * ExecuteResult
+         * @description A scheduled run's structured output (EXECUTE_SCHEMA), or a hand-over reply the runner
+         *     summarised: those have no outcome unless they delivered something.
+         */
         ExecuteResult: {
             /** Summary */
             summary: string;
-            /**
-             * Outcome
-             * @enum {string}
-             */
-            outcome: "done" | "partial" | "blocked";
+            /** Outcome */
+            outcome: ("done" | "partial" | "blocked") | null;
             /** Report */
             report: string;
             /** Files */
@@ -1489,6 +1490,11 @@ export interface components {
             questions: string[];
             /** Next Steps */
             next_steps: string[];
+            /**
+             * Delivered
+             * @default []
+             */
+            delivered: string[];
         };
         /** FocusSessionOut */
         FocusSessionOut: {

@@ -1,6 +1,4 @@
 import asyncio
-import json
-import os
 import sys
 from collections.abc import Callable
 from contextlib import suppress
@@ -22,6 +20,12 @@ from pydantic import BaseModel, ConfigDict
 from app.core.config import Config
 from app.core.ids import new_id
 from app.core.types import utcnow
+from app.runner.codex_settings import (
+    codex_env,
+    codex_overrides,
+    control_socket,
+    writable_roots,
+)
 from app.schemas.agent import AuthState
 
 
@@ -46,48 +50,6 @@ class _Raw(BaseModel):
     """Untyped JSON-RPC result, for protocol methods the SDK has no model for."""
 
     model_config = ConfigDict(extra="allow")
-
-
-def writable_roots(config: Config) -> list[str]:
-    return [str((config.data_dir / folder).resolve()) for folder in ("agent", "agent-env")]
-
-
-def codex_env(config: Config) -> dict[str, str]:
-    """Environment of the app-server, and so of every command the agent runs."""
-    env = {**os.environ, "NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost"}
-    if config.codex_home is not None:
-        # Codex refuses to start when CODEX_HOME is missing; holds auth.json, so owner-only.
-        config.codex_home.mkdir(mode=0o700, parents=True, exist_ok=True)
-        env["CODEX_HOME"] = str(config.codex_home.resolve())
-    cache_home = (config.data_dir / "agent-env").resolve()
-    for key, folder in (
-        ("UV_CACHE_DIR", "uv-cache"),
-        ("UV_TOOL_DIR", "uv-tools"),
-        ("UV_PYTHON_INSTALL_DIR", "uv-python"),
-        ("npm_config_cache", "npm-cache"),
-        ("PIP_CACHE_DIR", "pip-cache"),
-        ("XDG_CACHE_HOME", "cache"),
-    ):
-        env[key] = str(cache_home / folder)
-    # Python with the document libraries the deploy script installs (§9.10).
-    env["PATH"] = f"{cache_home / 'py' / 'bin'}{os.pathsep}{env.get('PATH', '')}"
-    return env
-
-
-def codex_overrides(config: Config) -> tuple[str, ...]:
-    return (
-        f"mcp_servers.todo.url={json.dumps(config.app_url.rstrip('/') + '/mcp/')}",
-        'mcp_servers.todo.default_tools_approval_mode="approve"',
-        f"sandbox_workspace_write.writable_roots={json.dumps(writable_roots(config))}",
-        # Sessions opened from the desktop client get the same network access as runner turns.
-        "sandbox_workspace_write.network_access=true",
-        'web_search="live"',
-    )
-
-
-def control_socket(config: Config) -> Path:
-    home = config.codex_home if config.codex_home is not None else Path.home() / ".codex"
-    return home.resolve() / "app-server-control" / "app-server-control.sock"
 
 
 def sandbox_policy(sandbox: Sandbox, roots: list[str]) -> dict:
@@ -189,13 +151,13 @@ class CodexAdapter:
         )
         return AsyncThread(self.codex, started.thread.id)
 
-    async def _start_turn(self, thread, prompt: str, schema: dict, effort: str, sandbox: Sandbox):
+    async def _start_turn(
+        self, thread, prompt: str, schema: dict | None, effort: str, sandbox: Sandbox
+    ):
         await self.codex._ensure_initialized()
-        params = {
-            "effort": effort,
-            "outputSchema": schema,
-            "sandboxPolicy": sandbox_policy(sandbox, self.roots),
-        }
+        params = {"effort": effort, "sandboxPolicy": sandbox_policy(sandbox, self.roots)}
+        if schema is not None:
+            params["outputSchema"] = schema
         started, subscription = await self.codex._client._start_turn(
             thread.id, prompt, params, for_handle=True
         )
@@ -206,7 +168,7 @@ class CodexAdapter:
         cwd: Path,
         instructions: str,
         prompt: str,
-        schema: dict,
+        schema: dict | None,
         on_event: Callable[[dict], None],
         should_cancel: Callable[[], bool],
         thread_id: str | None = None,

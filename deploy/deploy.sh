@@ -26,7 +26,7 @@ echo "==> restart"
 # it runs has changed.
 if systemctl cat pd-codex >/dev/null 2>&1 &&
   ! git diff --quiet "$before" HEAD -- backend/uv.lock backend/app/runner/daemon.py \
-    backend/app/runner/codex_adapter.py; then
+    backend/app/runner/codex_settings.py; then
   sudo systemctl restart pd-codex
 fi
 sudo systemctl restart pd-app pd-runner

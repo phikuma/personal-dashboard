@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import re
 import time
 from contextlib import suppress
 from zoneinfo import ZoneInfo
@@ -12,13 +13,14 @@ from sqlalchemy.orm import sessionmaker
 from app.core.config import config
 from app.core.db import make_engine
 from app.core.types import utcnow
-from app.models import AgentRun, Settings, Tag, Task, TaskList
+from app.models import AgentRun, DriveFile, Settings, Tag, Task, TaskAttachment, TaskList
 from app.runner.codex_adapter import CodexAdapter, TurnOutcome
 from app.runner.prompts import (
-    EXECUTE_INSTRUCTIONS,
     EXECUTE_SCHEMA,
+    HANDOFF_INSTRUCTIONS,
     REFINE_INSTRUCTIONS,
     REFINE_SCHEMA,
+    SCHEDULED_INSTRUCTIONS,
     execute_prompt,
     followup_prompt,
     handoff_markdown,
@@ -311,6 +313,10 @@ class Runner:
             project_id = None
             if kind == "execute":
                 project_id = await self.adapter.ensure_project(task_id, title, cwd)
+            instructions, schema = {
+                "refine": (REFINE_INSTRUCTIONS, REFINE_SCHEMA),
+                "scheduled": (SCHEDULED_INSTRUCTIONS, EXECUTE_SCHEMA),
+            }.get(kind, (HANDOFF_INSTRUCTIONS, None))
             if writable:
                 await self.save_snapshot(id, "before")
             path = self.config.data_dir / "runs" / f"{id}.jsonl"
@@ -326,9 +332,9 @@ class Runner:
                 outcome = await asyncio.wait_for(
                     self.adapter.run_turn(
                         cwd=cwd,
-                        instructions=EXECUTE_INSTRUCTIONS if writable else REFINE_INSTRUCTIONS,
+                        instructions=instructions,
                         prompt=prompt,
-                        schema=EXECUTE_SCHEMA if writable else REFINE_SCHEMA,
+                        schema=schema,
                         on_event=event,
                         should_cancel=lambda: self.cancelled(id),
                         thread_id=thread_id,
@@ -397,6 +403,36 @@ class Runner:
         if interrupted:
             raise asyncio.CancelledError
 
+    def reply(self, db, run, text):
+        """A hand-over reply is plain Markdown: its first line is the summary, and what the run
+        handed back with `deliver` counts as done (§9.10)."""
+        text = text.strip()
+        if not text:
+            return None
+        first = next(line for line in text.splitlines() if line.strip())
+        summary = re.sub(r"^[#>*\-\s\d.]+|\*\*|__", "", first).strip()[:120] or first[:120]
+        delivered = list(
+            db.scalars(
+                select(DriveFile.path)
+                .join(TaskAttachment, TaskAttachment.file_id == DriveFile.id)
+                .where(
+                    TaskAttachment.task_id == run.task_id,
+                    TaskAttachment.created_at >= run.started_at,
+                    DriveFile.deleted_at.is_(None),
+                )
+                .order_by(TaskAttachment.created_at, TaskAttachment.id)
+            )
+        )
+        return ExecuteResult(
+            summary=summary,
+            outcome="done" if delivered else None,
+            report=text,
+            files=[],
+            questions=[],
+            next_steps=[],
+            delivered=delivered,
+        )
+
     def refine(self, db, task, output):
         previous = db.scalar(
             select(AgentRun.result)
@@ -425,7 +461,11 @@ class Runner:
             if run is None or run.status != "running":
                 return
             kind = run.kind
-            if outcome.status == "completed":
+            if outcome.status == "completed" and kind in ("execute", "followup"):
+                result = self.reply(db, run, outcome.final_text)
+                if result is None:
+                    outcome.status, outcome.error = "failed", "没有回复"
+            elif outcome.status == "completed":
                 try:
                     schema = {
                         "refine": RefineOutput,
@@ -486,7 +526,14 @@ class Runner:
         elif kind == "refine":
             pass  # The user asked for it and sees the result on the task; no push.
         elif status == "succeeded":
-            await self.notify(f"执行完成：{title}", result.summary, f"/tasks/{task_id}")
+            label = (
+                "执行完成"
+                if kind == "scheduled"
+                else "已交付"
+                if result.delivered
+                else "Agent 回复"
+            )
+            await self.notify(f"{label}：{title}", result.summary, f"/tasks/{task_id}")
         elif status == "failed":
             await self.notify(f"执行失败：{title}", error, f"/tasks/{task_id}")
 

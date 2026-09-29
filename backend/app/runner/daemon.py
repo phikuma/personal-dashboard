@@ -9,7 +9,7 @@ import os
 from codex_cli_bin import bundled_codex_path, bundled_path_dir
 
 from app.core.config import Config, config
-from app.runner.codex_adapter import codex_env, codex_overrides
+from app.runner.codex_settings import codex_env, codex_overrides
 
 
 def command(config: Config) -> list[str]:

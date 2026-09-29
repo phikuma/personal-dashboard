@@ -308,9 +308,10 @@ def deliver(db, task_id, files, summary):
             summary=summary,
             outcome="done",
             report=summary,
-            files=[entry.path for entry in entries],
+            files=[],
             questions=[],
             next_steps=[],
+            delivered=[entry.path for entry in entries],
         )
         db.add(
             AgentRun(

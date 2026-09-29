@@ -162,19 +162,34 @@ def _task_lines(
     return lines
 
 
-EXECUTE_INSTRUCTIONS = """\
-你是用户的个人助理，这次要实际完成任务。
-当前目录是你的家（git 仓库）内的任务工作区 tasks/<task-id>/，遵循仓库根目录 AGENTS.md。
-把 Markdown 报告、笔记、脚本、数据等交付物放在任务工作区，使用清晰的文件名。
-对未来任务有帮助的长期笔记放在家目录 memory/，可复用脚本放在 tools/。
-命令可以联网；调研优先用网页搜索，在报告中引用来源 URL。读 PDF、Word、Excel、PPT 用 pdftotext、pandoc 或 python。
+_AGENT_RULES = """\
+你是用户的个人助理，在自己的家（git 仓库）里替用户做事，遵循仓库根目录 AGENTS.md。
+当前目录是任务工作区 tasks/<task-id>/：报告、笔记、脚本、数据等产出放在这里，文件名清楚；
+对以后有用的长期笔记放家目录 memory/，可复用脚本放 tools/。
+命令可以联网；调研优先用网页搜索，引用来源 URL。读 PDF、Word、Excel、PPT 用 pdftotext、pandoc 或 python。
 不要运行 git commit，系统会在运行前后自动保存快照。
-可用 todo 工具 search_tasks、get_task 获取上下文；需要用户决定或亲自完成的事项，
-用 create_task 创建 assignee 为 me 的子任务，parent_id 设为当前任务 id。
-绝不尝试完成或删除任务。遇到阻碍就停下来，在 questions 说明需要用户提供的信息，不要猜测。
-最终回答必须符合输出 schema；report 用中文 Markdown 说明做了什么、结论是什么、文件在哪里，
-文件路径相对你的家目录。summary 简短具体，outcome 如实选 done、partial 或 blocked。
+可用 todo 工具 search_tasks、get_task 了解上下文；需要用户决定或亲自做的事，
+用 create_task 建 assignee 为 me 的子任务，parent_id 设为当前任务 id。
+绝不尝试完成或删除任务。遇到阻碍就停下来，说明需要用户提供什么，不要猜测。
 """
+
+# Hand-over threads live on in the Codex client, so they reply like a normal conversation.
+HANDOFF_INSTRUCTIONS = (
+    _AGENT_RULES
+    + """\
+回复用中文 Markdown，像正常对话一样：第一行用一句话说结果（它也是发给用户的通知），
+然后按需要说明做了什么、结论、文件在哪里；需要用户回答的问题单独列出来。
+"""
+)
+
+SCHEDULED_INSTRUCTIONS = (
+    _AGENT_RULES
+    + """\
+最终回答必须符合输出 schema：report 用中文 Markdown 说明做了什么、结论是什么、文件在哪里，
+文件路径相对你的家目录；summary 简短具体；outcome 如实选 done、partial 或 blocked；
+需要用户回答的放进 questions。
+"""
+)
 
 EXECUTE_SCHEMA = {
     "type": "object",
@@ -236,12 +251,12 @@ def handoff_markdown(
 def execute_prompt(handoff: str) -> str:
     return (
         "用户把下面这件事整件交给了你。当前目录是它的 Codex 项目，说明也保存在 HANDOFF.md：\n\n"
-        f"{handoff}\n\n现在开始做。最终回答须符合输出 schema。"
+        f"{handoff}\n\n现在开始做。"
     )
 
 
 def followup_prompt(message: str) -> str:
-    return f"用户的验收反馈或追问：\n{message}\n\n请继续处理，最终回答仍须符合输出 schema。"
+    return f"用户的验收反馈或追问：\n{message}\n\n请继续处理。"
 
 
 def scheduled_prompt(

@@ -87,13 +87,19 @@ class RefineResult(RefineOutput):
 
 
 class ExecuteResult(Output):
+    """A scheduled run's structured output (EXECUTE_SCHEMA), or a hand-over reply the runner
+    summarised: those have no outcome unless they delivered something."""
+
     model_config = ConfigDict(extra="forbid")
     summary: str
-    outcome: Literal["done", "partial", "blocked"]
+    outcome: Literal["done", "partial", "blocked"] | None
     report: str
+    # Paths in the agent's home.
     files: list[str]
     questions: list[str]
     next_steps: list[str]
+    # Drive paths handed back with `deliver`.
+    delivered: list[str] = []
 
 
 class KnowledgeResult(Output):

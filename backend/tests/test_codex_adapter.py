@@ -388,7 +388,7 @@ def test_daemon_command(config, monkeypatch):
     config.codex_home = config.data_dir / "codex"
     args = daemon.command(config)
     assert args[-3:] == ["app-server", "--listen", "unix://"]
-    assert args[1::2][: len(module.codex_overrides(config))] == ["--config"] * 5
+    assert args[1::2][: len(daemon.codex_overrides(config))] == ["--config"] * 5
     calls = []
     monkeypatch.setattr(daemon, "config", config)
     monkeypatch.setattr(daemon.os, "execve", lambda *call: calls.append(call))

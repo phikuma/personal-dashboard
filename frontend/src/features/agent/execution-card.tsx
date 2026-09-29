@@ -18,7 +18,7 @@ import { FileIcon } from "@/features/drive/file-icon"
 import { useCreateTask, useTasks, useUpdateTask } from "@/features/tasks/api"
 import type { Task } from "@/lib/api/types"
 
-const OUTCOMES: Record<ExecuteResult["outcome"], { label: string; className: string }> = {
+const OUTCOMES: Record<NonNullable<ExecuteResult["outcome"]>, { label: string; className: string }> = {
   done: { label: "已完成", className: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400" },
   partial: { label: "部分完成", className: "bg-amber-500/15 text-amber-600 dark:text-amber-400" },
   blocked: { label: "受阻", className: "bg-red-500/15 text-red-600 dark:text-red-400" },
@@ -228,7 +228,15 @@ export function ExecutionCard({ task, run, reviewing }: Props) {
   const followup = useFollowup()
   const [composing, setComposing] = useState(false)
   const busy = updateTask.isPending || followup.isPending
-  const outcome = result ? OUTCOMES[result.outcome] : null
+  // Hand-over replies are plain conversation: no verdict unless something was delivered.
+  const conversational = run.kind === "execute" || run.kind === "followup"
+  const outcome = !result
+    ? null
+    : !result.outcome
+      ? { label: "已回复", className: "bg-muted text-muted-foreground" }
+      : conversational && result.outcome === "done"
+        ? { ...OUTCOMES.done, label: "已交付" }
+        : OUTCOMES[result.outcome]
 
   return (
     <div className="grid grid-cols-1 gap-3 rounded-lg border p-3">
@@ -255,15 +263,20 @@ export function ExecutionCard({ task, run, reviewing }: Props) {
 
       {result ? (
         <>
-          <p className="text-sm font-medium">{result.summary}</p>
-          {result.report !== result.summary && (
+          {!conversational && <p className="text-sm font-medium">{result.summary}</p>}
+          {(conversational || result.report !== result.summary) && (
             <div className="max-h-[28rem] overflow-y-auto">
               <Markdown>{result.report}</Markdown>
             </div>
           )}
+          {!!result.delivered?.length && (
+            <Section label="已交付到云盘">
+              <ProducedFiles paths={result.delivered} root="drive" />
+            </Section>
+          )}
           {result.files.length > 0 && (
-            <Section label={run.kind === "deliver" ? "已交付到云盘" : "产出文件"}>
-              <ProducedFiles paths={result.files} root={run.kind === "deliver" ? "drive" : "agent"} />
+            <Section label="产出文件">
+              <ProducedFiles paths={result.files} root="agent" />
             </Section>
           )}
           {result.questions.length > 0 && (
