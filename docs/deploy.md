@@ -156,22 +156,27 @@ sudo systemctl restart pd-runner
 sudo -u pd ln -sfn /srv/pd/data/codex /home/pd/.codex
 sudo ln -sf /srv/pd/backend/.venv/lib/python3.12/site-packages/codex_cli_bin/bin/codex /usr/local/bin/codex
 
-# 放行你 Mac 的公钥（内容来自 Mac 上的 ~/.ssh/id_ed25519.pub）
+# 放行 Mac 上专用密钥的公钥（下面 Mac 部分第 1 步生成的 ~/.ssh/pd_codex.pub）
 sudo -u pd mkdir -p -m 700 /home/pd/.ssh
-echo 'ssh-ed25519 AAAA… you@mac' | sudo -u pd tee -a /home/pd/.ssh/authorized_keys
+echo 'ssh-ed25519 AAAA… pd-codex desktop' | sudo -u pd tee -a /home/pd/.ssh/authorized_keys
 ```
 
 `/home/pd/.codex` 已经存在的话，先确认里面没有要保留的东西再替换。
 
 Mac 上：
 
-1. `~/.ssh/config` 里加一段：
+1. 生成一把专用密钥，`~/.ssh/config` 里加一段：
+
+   ```sh
+   ssh-keygen -t ed25519 -N "" -C "pd-codex desktop" -f ~/.ssh/pd_codex
+   ```
 
    ```
    Host pd
      HostName 43.167.175.30
      User pd
-     IdentityFile ~/.ssh/id_ed25519
+     IdentityFile ~/.ssh/pd_codex
+     IdentitiesOnly yes
    ```
 
    `ssh pd codex --version` 能打印版本号就说明通了。
