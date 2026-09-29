@@ -169,7 +169,8 @@ def restore(db, task):
         recompute(row, db.get(Settings, 1).timezone)
 
 
-def create(db, body):
+def build(db, body):
+    """A new task added to the session but not committed."""
     values = body.model_dump(exclude_unset=True)
     placement = {
         key: values.pop(key) for key in ("list_id", "section_id", "parent_id") if key in values
@@ -187,6 +188,11 @@ def create(db, body):
     relocate(db, task, placement, top=placement.get("parent_id") is None)
     apply(db, task, values)
     db.add(task)
+    return task
+
+
+def create(db, body):
+    task = build(db, body)
     db.commit()
     return task
 

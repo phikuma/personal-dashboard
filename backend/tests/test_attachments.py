@@ -79,7 +79,7 @@ def test_attachment_crud_counts_trash_restore_and_cascade(api, client, config, f
         assert list(db.scalars(select(TaskAttachment))) == []
 
 
-@pytest.mark.parametrize("kind", ["triage", "execute", "scheduled"])
+@pytest.mark.parametrize("kind", ["refine", "execute", "scheduled"])
 def test_runner_prompts_have_live_absolute_attachment_paths(api, config, factory, kind):
     task = api.task("任务标题", content="任务正文")
     file = indexed(api, config, "报告.md")

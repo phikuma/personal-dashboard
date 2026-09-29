@@ -288,8 +288,6 @@ export function CompletedPage() {
 }
 
 const AGENT_COLUMNS: { key: string; label: string; hint: string }[] = [
-  { key: "triaging", label: "分析中", hint: "Agent 正在分析" },
-  { key: "awaiting_decision", label: "待你决策", hint: "看看建议：让它执行，或者自己来" },
   { key: "executing", label: "执行中", hint: "Agent 正在执行" },
   { key: "awaiting_review", label: "待验收", hint: "Agent 做完了，等你验收" },
 ]

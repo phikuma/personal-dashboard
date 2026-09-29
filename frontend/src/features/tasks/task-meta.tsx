@@ -19,7 +19,7 @@ export function TaskMeta({ task, listName, className, compact }: Props) {
         <BotIcon
           className={cn(
             "size-3.5",
-            (task.agent_state === "awaiting_decision" || task.agent_state === "awaiting_review") && "text-primary",
+            task.agent_state === "awaiting_review" && "text-primary",
           )}
         />
       )}

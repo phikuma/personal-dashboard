@@ -18,6 +18,8 @@ class Duplicate(Output):
 
 
 class TriageResult(Output):
+    """Result of the old `triage` runs, kept readable in run history."""
+
     model_config = ConfigDict(extra="forbid")
     summary: str
     verdict: Literal["actionable", "needs_decision", "needs_info", "merge_or_drop"]
@@ -29,6 +31,51 @@ class TriageResult(Output):
     agent_can_do: list[str]
     questions: list[str]
     notes: str
+
+
+Relation = Literal["duplicate", "before", "after", "related"]
+
+
+class RelatedIn(Output):
+    model_config = ConfigDict(extra="forbid")
+    task_id: str
+    relation: Relation
+    reason: str
+
+
+class RefineOutput(Output):
+    """What Codex returns for a `refine` run (REFINE_SCHEMA)."""
+
+    model_config = ConfigDict(extra="forbid")
+    summary: str
+    details: str
+    related: list[RelatedIn]
+    priority: Literal[0, 1, 3, 5]
+    due: date | None
+    tags: list[str]
+    subtasks: list[str]
+    questions: list[str]
+    notes: str
+
+
+class Related(RelatedIn):
+    title: str
+
+
+class RefineApplied(Output):
+    """What the runner wrote to the task because the user had left it empty."""
+
+    model_config = ConfigDict(extra="forbid")
+    priority: Literal[1, 3, 5] | None = None
+    due_date: date | None = None
+    tag_ids: list[str] = []
+    subtask_ids: list[str] = []
+    content_block: str | None = None
+
+
+class RefineResult(RefineOutput):
+    related: list[Related]
+    applied: RefineApplied
 
 
 class ExecuteResult(Output):
@@ -96,10 +143,10 @@ class AgentRunOut(EntityOut):
     # Library-wide runs (`knowledge`, `report`) have no task.
     task_id: str | None
     task_title: str | None
-    kind: Literal["triage", "execute", "followup", "scheduled", "knowledge", "report"]
+    kind: Literal["refine", "triage", "execute", "followup", "scheduled", "knowledge", "report"]
     status: RunStatus
     prompt: str
-    result: TriageResult | ExecuteResult | KnowledgeResult | ReportResult | None
+    result: RefineResult | TriageResult | ExecuteResult | KnowledgeResult | ReportResult | None
     progress: KnowledgeProgress | None = None
     message: str | None
     occurrence: str | None

@@ -5,7 +5,7 @@ from pydantic import AfterValidator, AwareDatetime, Field, model_validator
 
 from app.schemas.common import EntityOut, Input, Move, Name, Output, Timezone
 
-AgentState = Literal["triaging", "awaiting_decision", "executing", "awaiting_review"]
+AgentState = Literal["executing", "awaiting_review"]
 UTCInput = Annotated[AwareDatetime, AfterValidator(lambda value: value.astimezone(UTC))]
 
 

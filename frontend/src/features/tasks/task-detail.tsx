@@ -28,7 +28,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Skeleton } from "@/components/ui/skeleton"
-import { AgentDispatchButton, AgentPanel } from "@/features/agent/agent-panel"
+import { AgentPanel, AgentRefineButton } from "@/features/agent/agent-panel"
 import { Attachments } from "@/features/drive/attachments"
 import { useFocusActions, useFocusStats } from "@/features/focus/api"
 import { formatDuration } from "@/features/focus/use-focus-clock"
@@ -124,7 +124,7 @@ function DetailBody({ task }: { task: Task }) {
         />
         <DatePicker task={task} onChange={update} disabled={trashed} />
         <div className="ml-auto flex items-center">
-          <AgentDispatchButton task={task} />
+          <AgentRefineButton task={task} />
           <PriorityMenu value={task.priority} onChange={(priority) => update({ priority })} disabled={trashed} />
           <DropdownMenu>
             <DropdownMenuTrigger asChild>

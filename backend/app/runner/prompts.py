@@ -7,70 +7,77 @@ from datetime import datetime
 
 PRIORITY_LABELS = {0: "无", 1: "低", 3: "中", 5: "高"}
 
-TRIAGE_INSTRUCTIONS = """\
-你是用户的个人助理，负责「分析和筛选」用户派给你的待办事项。这次只做分析：不执行任务，不修改任何数据。
+REFINE_INSTRUCTIONS = """\
+你是用户的个人助理，负责「完善」用户的一条待办：补充细节、找出关联任务、定好优先级和截止日期。\
+这件事由用户自己去做，你不执行它，也不修改任何数据；系统会根据你的输出更新任务。
 
 工作步骤：
-1. 弄清这件事到底要什么，用一句话复述（summary）。
-2. 用 todo 工具 search_tasks 查找相关或重复的已有任务，换 2~3 个关键词搜；需要细节时用 get_task。\
-只有真正重复或高度相关的才放进 duplicates，并说明理由。不要调用 create_task、update_task。
-3. 给出结论 verdict：
-   - actionable：清楚，可以直接开始做
-   - needs_decision：需要用户先做选择或取舍
-   - needs_info：信息不足，没法开始
-   - merge_or_drop：和已有任务重复，或者不值得做
-4. 优先级 priority：5 高、3 中、1 低、0 无。综合截止时间、影响和紧迫程度判断，不要一律给高。
-5. suggested_due：有明确或隐含的期限时给出 YYYY-MM-DD；已有截止日期且合理就沿用；没有依据就填 null。
+1. 弄清这件事要什么，用一句话复述（summary）。
+2. 找关联任务：用 todo 工具 search_tasks 换 2~4 个关键词搜，需要细节时用 get_task；\
+也参考下面给出的相关主题和近期任务。只放确实有关的，relation 选：
+   - duplicate：和这条是同一件事
+   - before：要先做完它，这条才能做
+   - after：这条做完之后要接着做的
+   - related：同一件事的其他部分，或者做这条时值得参考的
+   不要调用 create_task、update_task。
+3. details：补充用户做这件事时用得上的信息，写成纯文本，不用 Markdown 标题和加粗，\
+可以用「- 」开头的列表，总共不超过 300 字：
+   - 背景：从关联任务、主题、附件里理出的来龙去脉
+   - 要点：附件或资料里的关键信息；查了网页的，附上来源链接
+   - 完成标准：做到什么程度算完成
+   描述里已经写了的不要重复，也不要罗列关联任务（系统会单独列出）；没有可补充的就返回空字符串。
+   描述里「—— Agent 补充」开头的那一段是上次补充的，这次会整段换成你的 details 和 related，\
+仍然有用的内容要重新写进来。
+4. priority：5 高、3 中、1 低、0 无。综合截止时间、影响和紧迫程度判断，不要一律给高。
+5. due：有明确或隐含的期限时给出 YYYY-MM-DD；已有截止日期且合理就沿用；没有依据就填 null，不要凭空定一个日期。
 6. tags：优先复用已有标签，最多 3 个；确实没有合适的才建议新标签。
-7. subtasks：拆成 2~6 个具体的下一步行动，每条以动词开头；一步就能做完的事返回空数组；已有的子任务不要重复。
-8. agent_can_do：你能直接替用户完成的部分，比如调研、整理资料、起草文字、写代码；做不到的不要写。
-9. questions：开始之前必须由用户回答的问题；没有就返回空数组。
-10. notes：用 1~3 句话说明你的判断依据。
+7. subtasks：拆成 2~6 个具体的下一步行动，每条以动词开头；一步就能做完的事返回空数组；\
+已有子任务时只补缺少的关键步骤，不要重复。
+8. questions：只有用户本人知道、又会影响怎么做的问题；没有就返回空数组。
+9. notes：用 1~2 句话说明优先级和截止日期的判断依据。
 
 所有文字用中文，简洁具体，不要客套。
 """
 
 _STRINGS = {"type": "array", "items": {"type": "string"}}
 
-TRIAGE_SCHEMA = {
+REFINE_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
     "required": [
         "summary",
-        "verdict",
-        "duplicates",
+        "details",
+        "related",
         "priority",
-        "suggested_due",
+        "due",
         "tags",
         "subtasks",
-        "agent_can_do",
         "questions",
         "notes",
     ],
     "properties": {
         "summary": {"type": "string", "description": "一句话复述这件事要什么"},
-        "verdict": {
-            "type": "string",
-            "enum": ["actionable", "needs_decision", "needs_info", "merge_or_drop"],
-        },
-        "duplicates": {
+        "details": {"type": "string", "description": "补充到描述里的纯文本，可以为空"},
+        "related": {
             "type": "array",
             "items": {
                 "type": "object",
                 "additionalProperties": False,
-                "required": ["task_id", "title", "reason"],
+                "required": ["task_id", "relation", "reason"],
                 "properties": {
                     "task_id": {"type": "string"},
-                    "title": {"type": "string"},
+                    "relation": {
+                        "type": "string",
+                        "enum": ["duplicate", "before", "after", "related"],
+                    },
                     "reason": {"type": "string"},
                 },
             },
         },
         "priority": {"type": "integer", "enum": [0, 1, 3, 5]},
-        "suggested_due": {"type": ["string", "null"], "description": "YYYY-MM-DD，或 null"},
+        "due": {"type": ["string", "null"], "description": "YYYY-MM-DD，或 null"},
         "tags": _STRINGS,
         "subtasks": _STRINGS,
-        "agent_can_do": _STRINGS,
         "questions": _STRINGS,
         "notes": {"type": "string"},
     },
@@ -85,7 +92,7 @@ def _due_text(task) -> str:
     return at.isoformat() if at else "无"
 
 
-def triage_prompt(
+def refine_prompt(
     task,
     *,
     now_local: datetime,
@@ -98,7 +105,7 @@ def triage_prompt(
     all_tags: list[str],
     all_lists: list[str],
 ) -> str:
-    """The user message for a triage run. `subtasks` is (title, done) pairs."""
+    """The user message for a refine run. `subtasks` is (title, done) pairs."""
     lines = _task_lines(
         task,
         now_local,
@@ -106,7 +113,7 @@ def triage_prompt(
         list_name,
         task_tags,
         subtasks,
-        "待分析的任务：",
+        "待完善的任务：",
         drive_root,
         attachments,
     )
@@ -184,7 +191,6 @@ def execute_prompt(
     attachments: list[str],
     subtasks: list[tuple[str, bool]],
     message: str | None,
-    triage: dict | None,
 ) -> str:
     lines = _task_lines(
         task,
@@ -197,15 +203,6 @@ def execute_prompt(
         drive_root,
         attachments,
     )
-    if triage:
-        lines += ["", "用户已审阅以下分析：", f"摘要：{triage['summary']}"]
-        for key, label in (
-            ("agent_can_do", "可直接完成"),
-            ("questions", "待回答问题"),
-            ("subtasks", "建议子任务"),
-        ):
-            lines.append(f"{label}：")
-            lines.extend(f"- {item}" for item in triage[key])
     if message:
         lines += ["", "用户补充要求：", message]
     lines += ["", "现在开始实际完成这项任务。"]

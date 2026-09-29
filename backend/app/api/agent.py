@@ -15,8 +15,8 @@ from app.services.tasks import get
 router = APIRouter(tags=["agent"])
 
 
-@router.post("/tasks/{id}/agent/triage", response_model=AgentRunOut)
-def triage_task(id: str, db: DB):
+@router.post("/tasks/{id}/agent/refine", response_model=AgentRunOut)
+def refine_task(id: str, db: DB):
     return service.enqueue(db, id)
 
 

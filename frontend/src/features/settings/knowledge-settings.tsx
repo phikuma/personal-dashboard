@@ -56,7 +56,7 @@ export function KnowledgeSettings() {
     <section className="grid grid-cols-1 gap-3">
       <h2 className="text-sm font-medium">总览与周报</h2>
       <p className="text-xs text-muted-foreground">
-        全库 Agent 只读取下面标为「工作」或「个人」的清单，用来构建总览和写周报；「不纳入」的清单不会发给 Codex。工作周报只包含「工作」清单。回顾页的统计和你手动派给 Agent 的任务不受这里影响。
+        全库 Agent 只读取下面标为「工作」或「个人」的清单，用来构建总览和写周报；「不纳入」的清单不会发给 Codex。工作周报只包含「工作」清单。回顾页的统计和你手动让 Agent 完善的任务不受这里影响。
       </p>
       <ul className="grid grid-cols-1 divide-y rounded-lg border">
         {lists.map((list) => (

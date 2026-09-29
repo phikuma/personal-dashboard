@@ -27,7 +27,8 @@ class AgentRun(Entity, Base):
             sqlite_where=text("kind = 'report' AND status IN ('queued','running','waiting_auth')"),
         ),
         CheckConstraint(
-            "kind IN ('triage', 'execute', 'followup', 'scheduled', 'knowledge', 'report')"
+            "kind IN ('refine', 'triage', 'execute', 'followup', 'scheduled', 'knowledge', "
+            "'report')"
         ),
         CheckConstraint(
             "status IN ('queued', 'running', 'waiting_auth', 'succeeded', 'failed', 'cancelled')"
@@ -50,7 +51,7 @@ class AgentRun(Entity, Base):
     task_id: Mapped[str | None] = mapped_column(
         ForeignKey("tasks.id", ondelete="CASCADE"), index=True
     )
-    kind: Mapped[str] = mapped_column(default="triage")
+    kind: Mapped[str] = mapped_column(default="refine")
     status: Mapped[str] = mapped_column(default="queued")
     prompt: Mapped[str] = mapped_column(Text, default="")
     message: Mapped[str | None] = mapped_column(Text)

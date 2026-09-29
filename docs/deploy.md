@@ -125,7 +125,7 @@ agent 由 `pd-runner` 服务驱动，它自带 Codex 程序，不需要另外安
 1. 打开应用的「设置 → Agent」，确认 runner 显示「在线」。
 2. 第一次使用时 Codex 状态是「未登录」，点「登录 Codex」，页面会显示一个验证链接和验证码。
 3. 在任意能访问 OpenAI 的设备上打开链接、输入验证码，用你的 ChatGPT 账号完成授权。
-4. 页面显示「已登录」后，就可以在任务详情里点「派给 Agent」了。
+4. 页面显示「已登录」后，就可以在任务详情里点「让 Agent 完善」（✨ 按钮）了。
 
 登录凭据保存在 `PD_CODEX_HOME`（默认 `/srv/pd/data/codex`）。**不要从其他机器复制 `auth.json` 过来，也不要从备份恢复这个目录**：refresh token 只能用一次，两边共用会互相作废（见 ARCHITECTURE.md §9.8）。以后如果掉线，runner 会通过 Bark 提醒你，回到设置页重新登录即可。
 
@@ -202,4 +202,4 @@ sudo -iu pd /srv/pd/deploy/deploy.sh
 | 页面能打开但接口失败，控制台报 CORS | Access 会话过期，刷新页面重新登录 |
 | 收不到提醒 | 设置页「测试」能否收到；`journalctl -u pd-app` 里有没有 `Bark reminder failed` |
 | 设置页显示 runner 离线 | `journalctl -u pd-runner -n 50` |
-| 派给 Agent 后一直排队 | runner 是否在线、Codex 是否已登录（设置 → Agent） |
+| 让 Agent 完善后一直排队 | runner 是否在线、Codex 是否已登录（设置 → Agent） |

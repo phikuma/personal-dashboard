@@ -7,7 +7,7 @@ import type { ResponseOf, paths } from "@/lib/api/types"
 import { invalidateTaskData } from "@/features/tasks/api"
 
 export type AgentRun = ResponseOf<paths["/api/v1/agent/runs/{id}"]["get"]>
-export type TriageResult = components["schemas"]["TriageResult"]
+export type RefineResult = components["schemas"]["RefineResult"]
 export type ExecuteResult = components["schemas"]["ExecuteResult"]
 export type RunDiff = ResponseOf<paths["/api/v1/agent/runs/{id}/diff"]["get"]>
 export type AgentStatus = ResponseOf<paths["/api/v1/agent/status"]["get"]>
@@ -15,6 +15,7 @@ export type AgentStatus = ResponseOf<paths["/api/v1/agent/status"]["get"]>
 export const ACTIVE_RUN_STATES: AgentRun["status"][] = ["queued", "running", "waiting_auth"]
 export const isActive = (run?: AgentRun) => !!run && ACTIVE_RUN_STATES.includes(run.status)
 export const KIND_LABELS: Record<AgentRun["kind"], string> = {
+  refine: "完善",
   triage: "分析",
   execute: "执行",
   followup: "追问",
@@ -27,8 +28,8 @@ export const KIND_LABELS: Record<AgentRun["kind"], string> = {
 export const isExecution = (run?: AgentRun) =>
   !!run && (run.kind === "execute" || run.kind === "followup" || run.kind === "scheduled")
 
-export const triageResult = (run?: AgentRun) =>
-  run?.kind === "triage" && run.result ? (run.result as TriageResult) : null
+export const refineResult = (run?: AgentRun) =>
+  run?.kind === "refine" && run.result ? (run.result as RefineResult) : null
 export const executeResult = (run?: AgentRun) =>
   isExecution(run) && run?.result ? (run.result as ExecuteResult) : null
 
@@ -60,25 +61,11 @@ function useInvalidateAgent() {
   return () => Promise.all([qc.invalidateQueries({ queryKey: ["agent"] }), invalidateTaskData(qc)])
 }
 
-export function useTriage() {
+export function useRefine() {
   const invalidate = useInvalidateAgent()
   return useMutation({
     mutationFn: (taskId: string) =>
-      unwrap(api.POST("/api/v1/tasks/{id}/agent/triage", { params: { path: { id: taskId } } })),
-    onSettled: invalidate,
-  })
-}
-
-export function useExecute() {
-  const invalidate = useInvalidateAgent()
-  return useMutation({
-    mutationFn: ({ taskId, message }: { taskId: string; message?: string | null }) =>
-      unwrap(
-        api.POST("/api/v1/tasks/{id}/agent/execute", {
-          params: { path: { id: taskId } },
-          body: { message: message?.trim() || null },
-        }),
-      ),
+      unwrap(api.POST("/api/v1/tasks/{id}/agent/refine", { params: { path: { id: taskId } } })),
     onSettled: invalidate,
   })
 }

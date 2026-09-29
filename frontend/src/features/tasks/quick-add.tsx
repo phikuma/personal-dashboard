@@ -8,7 +8,7 @@ import { dayLabel, toDateString } from "@/lib/dates"
 import { priorityMeta } from "@/lib/priority"
 import { parseQuickAdd, tokenKey, type QuickParse, type Token } from "@/lib/quick-parse"
 import { describeRule } from "@/lib/repeat"
-import { useTriage } from "@/features/agent/api"
+import { useRefine } from "@/features/agent/api"
 import { useLists } from "@/features/lists/api"
 import { useCreateTag, useTags } from "@/features/tags/api"
 import { useCreateTask, type TaskScope } from "@/features/tasks/api"
@@ -79,7 +79,7 @@ export function QuickAdd({ scope, placeholder }: { scope: TaskScope; placeholder
   const { data: tags = [] } = useTags()
   const createTask = useCreateTask()
   const createTag = useCreateTag()
-  const triage = useTriage()
+  const refine = useRefine()
 
   const parse = useMemo(() => parseQuickAdd(text, { lists, ignored }), [text, lists, ignored])
   const ignore = (token: Token) => setIgnored((prev) => new Set(prev).add(tokenKey(token)))
@@ -95,7 +95,7 @@ export function QuickAdd({ scope, placeholder }: { scope: TaskScope; placeholder
         snapshot.tags.map(async (name) => byName.get(name) ?? (await createTag.mutateAsync({ name })).id),
       )
       const task = await createTask.mutateAsync(toCreate(snapshot, defaultsFor(scope), tagIds))
-      if (snapshot.agent && !snapshot.repeat) triage.mutate(task.id, { onError: (err) => toast.error(err.message) })
+      if (snapshot.agent && !snapshot.repeat) refine.mutate(task.id, { onError: (err) => toast.error(err.message) })
     } catch (err) {
       toast.error((err as Error).message)
     }
@@ -149,7 +149,7 @@ export function QuickAdd({ scope, placeholder }: { scope: TaskScope; placeholder
       case "agent":
         return (
           <Chip key={token.start} icon={<BotIcon />} onRemove={remove}>
-            {parse.repeat ? "Agent 定时执行" : "派给 Agent"}
+            {parse.repeat ? "Agent 定时执行" : "Agent 完善"}
           </Chip>
         )
     }

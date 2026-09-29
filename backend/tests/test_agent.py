@@ -6,13 +6,13 @@ from app.models import AgentRun
 from app.services.agent import runtime
 
 
-def test_triage_queue_and_cancel(api, client, factory):
-    task = api.task("分析这个")
-    path = f"/tasks/{task['id']}/agent/triage"
+def test_refine_queue_and_cancel(api, client, factory):
+    task = api.task("完善这个")
+    path = f"/tasks/{task['id']}/agent/refine"
     run = api.post(path)
-    assert (run["status"], run["kind"], run["task_title"]) == ("queued", "triage", "分析这个")
+    assert (run["status"], run["kind"], run["task_title"]) == ("queued", "refine", "完善这个")
     current = api.get(f"/tasks/{task['id']}")
-    assert (current["assignee"], current["agent_state"]) == ("agent", "triaging")
+    assert (current["assignee"], current["agent_state"]) == ("me", None)
     assert client.post("/api/v1" + path).status_code == 409
     assert api.get("/agent/runs", task_id=task["id"]) == [run]
     assert api.get(f"/agent/runs/{run['id']}") == run
@@ -26,11 +26,13 @@ def test_triage_queue_and_cancel(api, client, factory):
         db.commit()
     cancelled = api.post(f"/agent/runs/{running['id']}/cancel")
     assert cancelled["status"] == "running" and cancelled["cancel_requested"]
-    assert api.get(f"/tasks/{task['id']}")["agent_state"] == "triaging"
+    assert api.get(f"/tasks/{task['id']}")["agent_state"] is None
     assert api.get("/agent/runs", limit=1)[0]["id"] == running["id"]
+    done = api.task(status="done")
+    assert client.post(f"/api/v1/tasks/{done['id']}/agent/refine").status_code == 400
     api.delete(f"/tasks/{task['id']}")
     assert client.post("/api/v1" + path).status_code == 400
-    assert client.post("/api/v1/tasks/missing/agent/triage").status_code == 404
+    assert client.post("/api/v1/tasks/missing/agent/refine").status_code == 404
     assert client.get("/api/v1/agent/runs/missing/events").status_code == 404
 
 
@@ -48,7 +50,7 @@ def test_waiting_cancel_status_login(api, client, factory):
     assert status["runner_online"] and status["account_email"] == "user@example.com"
     assert client.post("/api/v1/agent/login").status_code == 409
     task = api.task()
-    run = api.post(f"/tasks/{task['id']}/agent/triage")
+    run = api.post(f"/tasks/{task['id']}/agent/refine")
     assert api.get("/agent/status")["queued"] == 1
     with factory() as db:
         db.get(AgentRun, run["id"]).status = "waiting_auth"
@@ -60,7 +62,7 @@ def test_waiting_cancel_status_login(api, client, factory):
 
 def test_events_replay(api, client, factory, config):
     task = api.task()
-    run = api.post(f"/tasks/{task['id']}/agent/triage")
+    run = api.post(f"/tasks/{task['id']}/agent/refine")
     records = [json.dumps({"method": method}) for method in ("turn/started", "turn/completed")]
     (config.data_dir / "runs").mkdir()
     (config.data_dir / "runs" / f"{run['id']}.jsonl").write_text("\n".join(records) + "\n")
@@ -84,9 +86,9 @@ def test_events_replay(api, client, factory, config):
 def test_agent_view(api):
     api.task("ordinary")
     first = api.task("assigned", assignee="agent")
-    second = api.task("awaiting", agent_state="awaiting_decision")
-    api.task("done", assignee="agent", agent_state="awaiting_decision", status="done")
-    deleted = api.task("deleted", assignee="agent", agent_state="awaiting_decision")
+    second = api.task("awaiting", agent_state="awaiting_review")
+    api.task("done", assignee="agent", agent_state="awaiting_review", status="done")
+    deleted = api.task("deleted", assignee="agent", agent_state="awaiting_review")
     api.delete(f"/tasks/{deleted['id']}")
     assert [t["id"] for t in api.get("/tasks", view="agent")] == [second["id"], first["id"]]
     assert api.get("/views/counts")["agent"] == 1
@@ -134,8 +136,8 @@ def test_queued_execution_cancel_restores_previous_state(api, factory):
     for kind in ("execute", "followup"):
         for previous_kind, status, state in (
             (None, None, None),
-            ("triage", "succeeded", "awaiting_decision"),
-            ("triage", "failed", None),
+            ("refine", "succeeded", None),
+            ("triage", "succeeded", None),
             ("execute", "failed", "awaiting_review"),
             ("followup", "succeeded", "awaiting_review"),
             ("scheduled", "cancelled", "awaiting_review"),
@@ -165,14 +167,29 @@ def test_queued_execution_cancel_restores_previous_state(api, factory):
 def test_result_union_openapi(client):
     from pydantic import TypeAdapter
 
-    from app.schemas.agent import AgentRunOut, ExecuteResult, TriageResult
+    from app.schemas.agent import AgentRunOut, ExecuteResult, RefineResult, TriageResult
     from tests.test_runner import EXECUTION, RESULT
 
+    triage = {
+        "summary": "旧的分析",
+        "verdict": "actionable",
+        "duplicates": [],
+        "priority": 3,
+        "suggested_due": None,
+        "tags": [],
+        "subtasks": [],
+        "agent_can_do": [],
+        "questions": [],
+        "notes": "",
+    }
+    refined = {**RESULT, "applied": {}}
     result_type = TypeAdapter(AgentRunOut.model_fields["result"].annotation)
-    assert isinstance(result_type.validate_python(RESULT), TriageResult)
+    assert isinstance(result_type.validate_python(refined), RefineResult)
+    assert isinstance(result_type.validate_python(triage), TriageResult)
     assert isinstance(result_type.validate_python(EXECUTION), ExecuteResult)
     schema = client.get("/openapi.json").json()["components"]["schemas"]
     assert schema["AgentRunOut"]["properties"]["result"]["anyOf"] == [
+        {"$ref": "#/components/schemas/RefineResult"},
         {"$ref": "#/components/schemas/TriageResult"},
         {"$ref": "#/components/schemas/ExecuteResult"},
         {"$ref": "#/components/schemas/KnowledgeResult"},

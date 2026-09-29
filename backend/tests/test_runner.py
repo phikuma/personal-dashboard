@@ -13,22 +13,21 @@ from app.runner.main import Runner
 from app.runner.prompts import (
     EXECUTE_INSTRUCTIONS,
     EXECUTE_SCHEMA,
-    TRIAGE_INSTRUCTIONS,
-    TRIAGE_SCHEMA,
+    REFINE_INSTRUCTIONS,
+    REFINE_SCHEMA,
 )
 from app.runner.workspace import ensure_home, git
-from app.schemas.agent import ExecuteResult
+from app.schemas.agent import ExecuteResult, RefineOutput
 from app.services.agent import runtime
 
 RESULT = {
     "summary": "整理计划",
-    "verdict": "actionable",
-    "duplicates": [],
+    "details": "上季度已有草稿",
+    "related": [],
     "priority": 3,
-    "suggested_due": None,
+    "due": None,
     "tags": [],
     "subtasks": [],
-    "agent_can_do": ["调研"],
     "questions": [],
     "notes": "信息充足",
 }
@@ -83,7 +82,7 @@ class FakeAdapter:
 
 def enqueue(api):
     task = api.task("测试分析", content="任务内容")
-    return task, api.post(f"/tasks/{task['id']}/agent/triage")
+    return task, api.post(f"/tasks/{task['id']}/agent/refine")
 
 
 def test_completed(api, factory, config, monkeypatch):
@@ -105,22 +104,23 @@ def test_completed(api, factory, config, monkeypatch):
     assert adapter.started and adapter.closed
     call = adapter.calls[0]
     assert call["thread_id"] is None and call["sandbox"] == Sandbox.read_only
-    assert call["effort"] == "medium" and call["schema"] == TRIAGE_SCHEMA
-    assert call["instructions"] == TRIAGE_INSTRUCTIONS
+    assert call["effort"] == "medium" and call["schema"] == REFINE_SCHEMA
+    assert call["instructions"] == REFINE_INSTRUCTIONS
+    assert set(REFINE_SCHEMA["required"]) == set(RefineOutput.model_fields)
     saved = api.get(f"/agent/runs/{run['id']}")
-    assert saved["status"] == "succeeded" and saved["result"] == RESULT
+    assert saved["status"] == "succeeded"
+    assert saved["result"]["applied"]["priority"] == 3
     assert saved["thread_id"] == "thread-1" and saved["started_at"] and saved["finished_at"]
     assert "收集箱" in saved["prompt"] and "任务内容" in saved["prompt"]
     current = api.get(f"/tasks/{task['id']}")
-    assert (
-        current["agent_state"] == "awaiting_decision" and current["codex_thread_id"] == "thread-1"
-    )
+    assert (current["assignee"], current["agent_state"], current["priority"]) == ("me", None, 3)
+    assert current["codex_thread_id"] == "thread-1"
+    assert current["content"].startswith("任务内容\n\n—— Agent 补充")
     assert (
         json.loads((config.data_dir / "runs" / f"{run['id']}.jsonl").read_text())["method"]
         == "turn/started"
     )
-    assert calls[0][0][1:3] == ("分析完成：测试分析", "整理计划")
-    assert calls[0][1] == {"group": "agent", "path": f"/tasks/{task['id']}"}
+    assert calls == []
 
 
 @pytest.mark.parametrize("text", ["not json", "{}", json.dumps({**RESULT, "priority": 2})])
@@ -156,7 +156,7 @@ def test_unauthorized_login_requeues(api, factory, config, monkeypatch):
         await runner.set_auth("waiting_auth")
         with factory() as db:
             assert db.get(AgentRun, second["id"]).status == "waiting_auth"
-            assert db.get(Task, task["id"]).agent_state == "triaging"
+            assert db.get(Task, task["id"]).agent_state is None
             assert runtime(db).auth_alerted_at is not None
             runtime(db).login_state = "requested"
             db.commit()
@@ -345,10 +345,11 @@ def test_main_startup_with_injected_adapter(api, factory, config, monkeypatch):
 
 
 def test_shutdown_during_notification_preserves_result(api, factory, config):
-    _, run = enqueue(api)
+    run = api.post(f"/tasks/{api.task()['id']}/agent/execute")
 
     async def scenario():
-        runner = Runner(factory, config, FakeAdapter())
+        outcome = TurnOutcome("thread-1", "completed", json.dumps(EXECUTION))
+        runner = Runner(factory, config, FakeAdapter(outcome))
         await runner.start()
         notifying = asyncio.Event()
 
@@ -362,7 +363,7 @@ def test_shutdown_during_notification_preserves_result(api, factory, config):
         await runner.close()
         with factory() as db:
             saved = db.get(AgentRun, run["id"])
-            assert saved.status == "succeeded" and saved.result == RESULT
+            assert saved.status == "succeeded" and saved.result == EXECUTION
 
     asyncio.run(scenario())
 
@@ -379,11 +380,11 @@ EXECUTION = {
 
 @pytest.mark.parametrize("kind", ["execute", "followup", "scheduled"])
 def test_execution_result_and_snapshots(api, factory, config, monkeypatch, kind):
-    task, triage = enqueue(api)
+    task, refine = enqueue(api)
     with factory() as db:
-        previous = db.get(AgentRun, triage["id"])
-        previous.status, previous.finished_at, previous.result = "succeeded", utcnow(), RESULT
-        db.get(Task, task["id"]).codex_thread_id = "triage-thread"
+        previous = db.get(AgentRun, refine["id"])
+        previous.status, previous.finished_at = "succeeded", utcnow()
+        db.get(Task, task["id"]).codex_thread_id = "refine-thread"
         db.commit()
     if kind == "scheduled":
         with factory() as db:
@@ -414,11 +415,11 @@ def test_execution_result_and_snapshots(api, factory, config, monkeypatch, kind)
 
     asyncio.run(scenario())
     call = adapter.calls[0]
-    assert call["thread_id"] == (None if kind == "scheduled" else "triage-thread")
+    assert call["thread_id"] == (None if kind == "scheduled" else "refine-thread")
     assert call["sandbox"] == Sandbox.workspace_write and call["effort"] == "high"
     assert call["instructions"] == EXECUTE_INSTRUCTIONS and call["schema"] == EXECUTE_SCHEMA
     if kind == "execute":
-        assert RESULT["summary"] in call["prompt"] and "请列出来源" in call["prompt"]
+        assert "任务内容" in call["prompt"] and "请列出来源" in call["prompt"]
     elif kind == "followup":
         assert "请列出来源" in call["prompt"] and "schema" in call["prompt"]
     else:

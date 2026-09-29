@@ -17,7 +17,7 @@ def roots(tasks):
 def get_view_counts(db: DB):
     return Counts(
         agent=sum(
-            task.agent_state == "awaiting_decision" for task in roots(query_tasks(db, view="agent"))
+            task.agent_state == "awaiting_review" for task in roots(query_tasks(db, view="agent"))
         ),
         **{
             view: len(roots(query_tasks(db, view=view)))

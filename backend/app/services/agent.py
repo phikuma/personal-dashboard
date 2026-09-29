@@ -6,8 +6,10 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.exc import IntegrityError
 
 from app.core.types import utcnow
-from app.models import AgentRun, AgentRuntime, Settings, Task, TaskList
-from app.schemas.agent import AgentRunOut, AgentStatus
+from app.models import AgentRun, AgentRuntime, Settings, Tag, Task, TaskList
+from app.schemas.agent import AgentRunOut, AgentStatus, RefineApplied, RefineResult, Related
+from app.schemas.tasks import TaskCreate
+from app.services import tasks
 from app.services.reminders import anchor
 from app.services.tasks import get
 
@@ -30,16 +32,18 @@ def serialize(db, run):
     )
 
 
-def enqueue(db, task_id, kind="triage", message=None):
+def enqueue(db, task_id, kind="refine", message=None):
     task = get(db, Task, task_id, active=False)
     if task.deleted_at:
         raise HTTPException(400, "任务已删除")
-    if kind != "triage" and task.status != "open":
-        raise HTTPException(400, "只能执行未完成的任务")
+    if task.status != "open":
+        raise HTTPException(400, "只能处理未完成的任务")
     run = AgentRun(task_id=task.id, kind=kind, message=(message or "").strip() or None)
     db.add(run)
-    task.assignee = "agent"
-    task.agent_state = "triaging" if kind == "triage" else "executing"
+    # Refining leaves the task with the user; only execution hands it to the agent.
+    if kind != "refine":
+        task.assignee = "agent"
+        task.agent_state = "executing"
     try:
         db.commit()
     except IntegrityError as exc:
@@ -61,26 +65,25 @@ def cancel(db, id):
         if run.task_id is None:
             db.commit()
             return serialize(db, run)
-        state = None
         # A skipped scheduled occurrence just clears the state; the series stays where it is.
-        if run.kind not in ("triage", "scheduled"):
-            previous = db.scalar(
-                select(AgentRun)
-                .where(
-                    AgentRun.task_id == run.task_id,
-                    AgentRun.id != id,
-                    AgentRun.status.in_(FINAL),
-                    AgentRun.finished_at.is_not(None),
+        if run.kind in ("execute", "followup", "scheduled"):
+            state = None
+            if run.kind != "scheduled":
+                previous = db.scalar(
+                    select(AgentRun)
+                    .where(
+                        AgentRun.task_id == run.task_id,
+                        AgentRun.id != id,
+                        AgentRun.kind.in_(("execute", "followup", "scheduled")),
+                        AgentRun.status.in_(FINAL),
+                        AgentRun.finished_at.is_not(None),
+                    )
+                    .order_by(AgentRun.finished_at.desc(), AgentRun.id.desc())
+                    .limit(1)
                 )
-                .order_by(AgentRun.finished_at.desc(), AgentRun.id.desc())
-                .limit(1)
-            )
-            if previous:
-                if previous.kind == "triage" and previous.status == "succeeded":
-                    state = "awaiting_decision"
-                elif previous.kind in ("execute", "followup", "scheduled"):
+                if previous:
                     state = "awaiting_review"
-        get(db, Task, run.task_id, active=False).agent_state = state
+            get(db, Task, run.task_id, active=False).agent_state = state
     elif not db.execute(
         update(AgentRun)
         .where(AgentRun.id == id, AgentRun.status == "running")
@@ -182,3 +185,71 @@ def enqueue_library(db, kind, message="refresh", start=None):
         label = "知识层" if kind == "knowledge" else "本周同类周报"
         raise HTTPException(409, f"{label}已有正在进行的运行") from exc
     return serialize(db, run)
+
+
+RELATIONS = {"duplicate": "重复", "before": "前置", "after": "后续", "related": "相关"}
+
+
+def refine_block(details, related, day):
+    """The text a refine run appends to the task description; None when there is nothing."""
+    if not details.strip() and not related:
+        return None
+    lines = [f"—— Agent 补充 {day.month}/{day.day} ——"]
+    if details.strip():
+        lines.append(details.strip())
+    if related:
+        lines.append("相关任务：")
+        lines += [f"- {r.title}（{RELATIONS[r.relation]}）：{r.reason}" for r in related]
+    return "\n".join(lines)
+
+
+def apply_refine(db, task, output, previous_block, day):
+    """Fill in what the user left empty; fields they already set stay suggestions (§9.2).
+
+    The description and subtasks are only ever added to. A re-run replaces the block the
+    previous run added, as long as the user hasn't edited it.
+    """
+    related = {}
+    for item in output.related:
+        other = db.get(Task, item.task_id)
+        if other and not other.deleted_at and other.id != task.id:
+            related.setdefault(other.id, Related(**item.model_dump(), title=other.title))
+    related = list(related.values())
+    applied = RefineApplied()
+    fields = output.model_dump(exclude={"related"})
+    if task.deleted_at:
+        return RefineResult(**fields, related=related, applied=applied)
+    values = {}
+    if task.priority == 0 and output.priority:
+        values["priority"] = applied.priority = output.priority
+    if output.due and not any((task.start_date, task.due_date, task.start_at, task.due_at)):
+        values.update(is_all_day=True, due_date=output.due)
+        applied.due_date = output.due
+    if not task.tags and output.tags:
+        known = dict(db.execute(select(Tag.name, Tag.id).where(Tag.name.in_(output.tags))).all())
+        applied.tag_ids = [known[name] for name in dict.fromkeys(output.tags) if name in known]
+        if applied.tag_ids:
+            values["tag_ids"] = applied.tag_ids
+    block = refine_block(output.details, related, day)
+    content = task.content
+    start = content.find(previous_block) if previous_block else -1
+    end = start + len(previous_block or "")
+    # Only the untouched block: the user may have typed right after it.
+    if start >= 0 and content[end : end + 1] in ("", "\n"):
+        content = (content[:start] + (block or "") + content[end:]).rstrip()
+    elif block:
+        content = f"{content.rstrip()}\n\n{block}" if content.strip() else block
+    if content != task.content:
+        values["content"] = content
+    if block and block in content:
+        applied.content_block = block
+    tasks.apply(db, task, values)
+    existing = set(
+        db.scalars(select(Task.title).where(Task.parent_id == task.id, Task.deleted_at.is_(None)))
+    )
+    for title in dict.fromkeys(t.strip() for t in output.subtasks):
+        if title and title not in existing:
+            child = tasks.build(db, TaskCreate(title=title, parent_id=task.id))
+            db.flush()
+            applied.subtask_ids.append(child.id)
+    return RefineResult(**fields, related=related, applied=applied)

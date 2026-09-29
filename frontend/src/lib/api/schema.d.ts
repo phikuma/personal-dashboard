@@ -4,7 +4,7 @@
  */
 
 export interface paths {
-    "/api/v1/tasks/{id}/agent/triage": {
+    "/api/v1/tasks/{id}/agent/refine": {
         parameters: {
             query?: never;
             header?: never;
@@ -13,8 +13,8 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Triage Task */
-        post: operations["triage_task"];
+        /** Refine Task */
+        post: operations["refine_task"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1272,7 +1272,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "triage" | "execute" | "followup" | "scheduled" | "knowledge" | "report";
+            kind: "refine" | "triage" | "execute" | "followup" | "scheduled" | "knowledge" | "report";
             /**
              * Status
              * @enum {string}
@@ -1281,7 +1281,7 @@ export interface components {
             /** Prompt */
             prompt: string;
             /** Result */
-            result: components["schemas"]["TriageResult"] | components["schemas"]["ExecuteResult"] | components["schemas"]["KnowledgeResult"] | components["schemas"]["ReportResult"] | null;
+            result: components["schemas"]["RefineResult"] | components["schemas"]["TriageResult"] | components["schemas"]["ExecuteResult"] | components["schemas"]["KnowledgeResult"] | components["schemas"]["ReportResult"] | null;
             progress: components["schemas"]["KnowledgeProgress"] | null;
             /** Message */
             message: string | null;
@@ -1907,6 +1907,67 @@ export interface components {
             /** Paths */
             paths: string[];
         };
+        /**
+         * RefineApplied
+         * @description What the runner wrote to the task because the user had left it empty.
+         */
+        RefineApplied: {
+            /** Priority */
+            priority: (1 | 3 | 5) | null;
+            /** Due Date */
+            due_date: string | null;
+            /**
+             * Tag Ids
+             * @default []
+             */
+            tag_ids: string[];
+            /**
+             * Subtask Ids
+             * @default []
+             */
+            subtask_ids: string[];
+            /** Content Block */
+            content_block: string | null;
+        };
+        /** RefineResult */
+        RefineResult: {
+            /** Summary */
+            summary: string;
+            /** Details */
+            details: string;
+            /** Related */
+            related: components["schemas"]["Related"][];
+            /**
+             * Priority
+             * @enum {integer}
+             */
+            priority: 0 | 1 | 3 | 5;
+            /** Due */
+            due: string | null;
+            /** Tags */
+            tags: string[];
+            /** Subtasks */
+            subtasks: string[];
+            /** Questions */
+            questions: string[];
+            /** Notes */
+            notes: string;
+            applied: components["schemas"]["RefineApplied"];
+        };
+        /** Related */
+        Related: {
+            /** Task Id */
+            task_id: string;
+            /**
+             * Relation
+             * @enum {string}
+             */
+            relation: "duplicate" | "before" | "after" | "related";
+            /** Reason */
+            reason: string;
+            /** Title */
+            title: string;
+        };
         /** ReminderInput */
         ReminderInput: {
             /** Offset Minutes */
@@ -2308,7 +2369,7 @@ export interface components {
              */
             assignee?: "me" | "agent";
             /** Agent State */
-            agent_state?: ("triaging" | "awaiting_decision" | "executing" | "awaiting_review") | null;
+            agent_state?: ("executing" | "awaiting_review") | null;
             /** Codex Thread Id */
             codex_thread_id?: string | null;
         };
@@ -2388,7 +2449,7 @@ export interface components {
              */
             assignee: "me" | "agent";
             /** Agent State */
-            agent_state: ("triaging" | "awaiting_decision" | "executing" | "awaiting_review") | null;
+            agent_state: ("executing" | "awaiting_review") | null;
             /** Codex Thread Id */
             codex_thread_id: string | null;
             /** Estimated Pomos */
@@ -2447,7 +2508,7 @@ export interface components {
             /** Assignee */
             assignee?: ("me" | "agent") | null;
             /** Agent State */
-            agent_state?: ("triaging" | "awaiting_decision" | "executing" | "awaiting_review") | null;
+            agent_state?: ("executing" | "awaiting_review") | null;
             /** Codex Thread Id */
             codex_thread_id?: string | null;
         };
@@ -2553,7 +2614,10 @@ export interface components {
              */
             deleted_at: string;
         };
-        /** TriageResult */
+        /**
+         * TriageResult
+         * @description Result of the old `triage` runs, kept readable in run history.
+         */
         TriageResult: {
             /** Summary */
             summary: string;
@@ -2642,7 +2706,7 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    triage_task: {
+    refine_task: {
         parameters: {
             query?: never;
             header?: never;

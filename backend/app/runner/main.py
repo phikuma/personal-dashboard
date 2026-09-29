@@ -17,17 +17,17 @@ from app.runner.codex_adapter import CodexAdapter, TurnOutcome
 from app.runner.prompts import (
     EXECUTE_INSTRUCTIONS,
     EXECUTE_SCHEMA,
-    TRIAGE_INSTRUCTIONS,
-    TRIAGE_SCHEMA,
+    REFINE_INSTRUCTIONS,
+    REFINE_SCHEMA,
     execute_prompt,
     followup_prompt,
+    refine_prompt,
     scheduled_prompt,
-    triage_prompt,
 )
 from app.runner.workspace import ensure_home, snapshot
-from app.schemas.agent import ExecuteResult, KnowledgeResult, ReportResult, TriageResult
+from app.schemas.agent import ExecuteResult, KnowledgeResult, RefineOutput, ReportResult
 from app.services import bark, drive, knowledge, recurrence
-from app.services.agent import runtime
+from app.services.agent import apply_refine, runtime
 
 logger = logging.getLogger(__name__)
 
@@ -46,10 +46,8 @@ class Runner:
         with self.factory() as db:
             for run in db.scalars(select(AgentRun).where(AgentRun.status == "running")):
                 run.status, run.error, run.finished_at = "failed", "runner 重启", utcnow()
-                if run.task_id:
-                    db.get(Task, run.task_id).agent_state = (
-                        None if run.kind == "triage" else "awaiting_review"
-                    )
+                if run.task_id and run.kind in ("execute", "followup", "scheduled"):
+                    db.get(Task, run.task_id).agent_state = "awaiting_review"
             row = runtime(db)
             if row.login_state == "waiting_user":
                 row.login_state, row.login_error = "failed", "runner 重启"
@@ -236,8 +234,8 @@ class Runner:
                     .order_by(Task.sort_key, Task.id)
                 )
             ]
-            if run.kind == "triage":
-                run.prompt = triage_prompt(
+            if run.kind == "refine":
+                run.prompt = refine_prompt(
                     task,
                     **context,
                     subtasks=subtasks,
@@ -251,23 +249,7 @@ class Runner:
                     ),
                 )
             elif run.kind == "execute":
-                triage = db.scalar(
-                    select(AgentRun)
-                    .where(
-                        AgentRun.task_id == task.id,
-                        AgentRun.kind == "triage",
-                        AgentRun.status == "succeeded",
-                    )
-                    .order_by(AgentRun.finished_at.desc(), AgentRun.id.desc())
-                    .limit(1)
-                )
-                run.prompt = execute_prompt(
-                    task,
-                    **context,
-                    subtasks=subtasks,
-                    message=run.message,
-                    triage=triage.result if triage else None,
-                )
+                run.prompt = execute_prompt(task, **context, subtasks=subtasks, message=run.message)
             elif run.kind == "followup":
                 run.prompt = followup_prompt(run.message)
             else:
@@ -310,7 +292,7 @@ class Runner:
     async def execute(self, id):
         with self.factory() as db:
             kind = db.get(AgentRun, id).kind
-            writable = kind != "triage"
+            writable = kind != "refine"
         if kind in ("knowledge", "report"):
             await self.execute_library(id)
             return
@@ -334,9 +316,9 @@ class Runner:
                 outcome = await asyncio.wait_for(
                     self.adapter.run_turn(
                         cwd=cwd,
-                        instructions=EXECUTE_INSTRUCTIONS if writable else TRIAGE_INSTRUCTIONS,
+                        instructions=EXECUTE_INSTRUCTIONS if writable else REFINE_INSTRUCTIONS,
                         prompt=prompt,
-                        schema=EXECUTE_SCHEMA if writable else TRIAGE_SCHEMA,
+                        schema=EXECUTE_SCHEMA if writable else REFINE_SCHEMA,
                         on_event=event,
                         should_cancel=lambda: self.cancelled(id),
                         thread_id=thread_id,
@@ -404,6 +386,21 @@ class Runner:
         if interrupted:
             raise asyncio.CancelledError
 
+    def refine(self, db, task, output):
+        previous = db.scalar(
+            select(AgentRun.result)
+            .where(
+                AgentRun.task_id == task.id,
+                AgentRun.kind == "refine",
+                AgentRun.status == "succeeded",
+            )
+            .order_by(AgentRun.finished_at.desc(), AgentRun.id.desc())
+            .limit(1)
+        )
+        block = ((previous or {}).get("applied") or {}).get("content_block")
+        today = utcnow().astimezone(ZoneInfo(db.get(Settings, 1).timezone)).date()
+        return apply_refine(db, task, output, block, today)
+
     def after_scheduled(self, db, task, run):
         """Finish this occurrence and move the series on, whatever the outcome (§9.2)."""
         now = utcnow()
@@ -420,7 +417,7 @@ class Runner:
             if outcome.status == "completed":
                 try:
                     schema = {
-                        "triage": TriageResult,
+                        "refine": RefineOutput,
                         "knowledge": KnowledgeResult,
                         "report": ReportResult,
                     }.get(kind, ExecuteResult)
@@ -428,14 +425,19 @@ class Runner:
                 except ValueError:
                     outcome.status, outcome.error = "failed", "输出格式不符合要求"
             task = db.get(Task, run.task_id) if run.task_id else None
+            if kind == "refine" and result is not None and not run.cancel_requested:
+                try:
+                    result = self.refine(db, task, result)
+                except Exception:
+                    logger.exception("Agent run %s could not update its task", id)
+                    db.rollback()
+                    result, outcome.error = None, "更新任务失败"
             run.thread_id = outcome.thread_id or run.thread_id
             if outcome.thread_id and task is not None:
                 task.codex_thread_id = outcome.thread_id
             run.finished_at = utcnow()
             if run.cancel_requested or outcome.status == "interrupted":
                 run.status = "cancelled"
-                if task is not None:
-                    task.agent_state = None
             elif outcome.status == "unauthorized":
                 run.status, run.error, run.finished_at = "waiting_auth", outcome.error, None
             elif result is not None:
@@ -444,15 +446,11 @@ class Runner:
                     result.model_dump(mode="json"),
                     None,
                 )
-                if task is not None:
-                    task.agent_state = "awaiting_decision"
             else:
                 run.status, run.error = (
                     "failed",
-                    outcome.error or ("分析失败" if kind == "triage" else "执行失败"),
+                    outcome.error or ("完善失败" if kind == "refine" else "执行失败"),
                 )
-                if task is not None:
-                    task.agent_state = None
             if kind in ("execute", "followup"):
                 task.agent_state = (
                     "executing" if run.status == "waiting_auth" else "awaiting_review"
@@ -474,10 +472,11 @@ class Runner:
         elif kind in ("knowledge", "report"):
             if status == "succeeded" and kind == "knowledge" and message == "refresh":
                 await self.notify("总览已更新", result.summary, "/overview")
+        elif kind == "refine":
+            pass  # The user asked for it and sees the result on the task; no push.
         elif status == "succeeded":
-            label = "分析完成" if kind == "triage" else "执行完成"
-            await self.notify(f"{label}：{title}", result.summary, f"/tasks/{task_id}")
-        elif status == "failed" and kind != "triage":
+            await self.notify(f"执行完成：{title}", result.summary, f"/tasks/{task_id}")
+        elif status == "failed":
             await self.notify(f"执行失败：{title}", error, f"/tasks/{task_id}")
 
     async def run(self):

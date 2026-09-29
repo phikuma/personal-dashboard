@@ -8,7 +8,7 @@
 
 - **待办**：嘀嗒清单式的任务管理（清单、看板、子任务、日期、重复、提醒），以及番茄钟。
 - **云盘**：个人文件存储，可作为任务附件，agent 可读。
-- **Agent**：由 Codex 驱动。派给它的活先由它分析、筛选，确认后可以让它在自己的工作目录里执行。
+- **Agent**：由 Codex 驱动。单条任务可以让它「完善」：补细节、找关联任务、定优先级和截止日期，事情还是你自己做。整件事要交出去时走项目接力（§9.10）。另外还有定时任务和全库的总览、周报。
 
 待办系统是控制面（派活、排期、验收），Codex 是执行面。
 
@@ -242,7 +242,7 @@ data/
 | `completed_at?` | 关闭时间：标记完成或放弃时记录，重新打开时清空 |
 | `estimated_pomos?` | 预估番茄数 |
 | `assignee` | `me` / `agent` |
-| `agent_state?` | `triaging` / `awaiting_decision` / `executing` / `awaiting_review`，见 §9.2 |
+| `agent_state?` | `executing` / `awaiting_review`，只用于执行，见 §9.2 |
 | `codex_thread_id?` | 当前关联的 Codex thread |
 
 任务的工作目录固定为 `agent/tasks/<task-id>/`，不单独存字段。
@@ -274,11 +274,11 @@ data/
 | 字段 | 说明 |
 |---|---|
 | `task_id` | 所属任务 |
-| `kind` | `triage` / `execute` / `followup` / `scheduled` |
+| `kind` | `refine` / `execute` / `followup` / `scheduled`（旧的 `triage` 只留在历史记录里） |
 | `status` | `queued` / `running` / `waiting_auth` / `succeeded` / `failed` / `cancelled` |
 | `message?` | 你派活时附的话（执行的补充要求、追问的内容） |
 | `prompt` | 发给 Codex 的完整输入 |
-| `result` | JSON：triage 或执行的结构化结论（§9.3） |
+| `result` | JSON：完善或执行的结构化结论（§9.3） |
 | `occurrence?` | 定时运行对应的那一次（到期日或到期时间），同一任务同一次只入队一次 |
 | `commit_before`、`commit_after` | agent 家的 git 快照 |
 | `error?` | 失败原因 |
@@ -321,7 +321,7 @@ data/
 | 标签 | `#工作`，没有的标签会自动新建 |
 | 优先级 | `!高`、`!中`、`!低` |
 | 清单 | `^家庭`，按名称前缀匹配已有清单 |
-| agent | `@agent`：建好后直接派给 agent 分析 |
+| agent | `@agent`：建好后让 agent 完善；和重复一起用时改为定时执行 |
 
 ### 8.2 看板
 
@@ -494,59 +494,69 @@ data/
 ### 9.1 核心映射
 
 - 任务 ↔ Codex thread ↔ 工作目录 `agent/tasks/<task-id>/`
-- 同一任务的分析、执行、追问都恢复同一个 thread，上下文连续。
+- 完善每次新开 thread；执行、追问恢复任务当前的 thread（比如上次完善开的），上下文连续。
 - 重复任务每次出现都开新 thread；需要跨次延续的信息写在工作目录的文件里（比如 `notes.md`）。**thread 是临时的，文件是长期的。**
 
-### 9.2 生命周期
+### 9.2 两种用法
 
-```
-收集箱 → 分析中 → 待你决策 → 执行中 → 待验收 → 完成
-         (agent)    (你)      (agent)    (你)
-```
+**完善（`refine`）：事情你自己做，细节交给 agent**
 
-对应 `agent_state`：`triaging` → `awaiting_decision` → `executing` → `awaiting_review`，完成后清空。
+在任务详情点「让 Agent 完善」，或者快速添加时带上 `@agent`。只在你手动发起时运行，不自动处理所有任务（订阅额度有限）。任务的负责人不变，也不进 Agent 看板。agent 只读，做这些事：
 
-- 只有你手动「派给 agent」或带特定标签的任务才会进入分析，不自动分析所有任务（订阅额度有限）。
-- 分析结果以建议卡片展示，逐项采纳。初版一律需要你确认，之后再考虑对低风险字段（如标签）自动应用。
-- agent 需要你做决定时，通过 MCP 创建一个 `assignee = me` 的子任务，走正常的提醒流程。
-- 「指派给 agent」智能清单可以用看板查看，按 `agent_state` 分列（§8.2）。
+- 补充细节：从关联任务、主题、附件里理出的背景，资料要点和来源链接，做到什么算完成；
+- 找关联任务：重复、前置、后续、相关；
+- 定优先级、截止日期、标签，拆子任务；
+- 列出只有你能回答的问题。
 
-几种运行：
+结果由 runner 写回任务：
+
+- 你没设过的字段（无优先级、无截止日期、无标签）直接填上。标签只自动用已有的，新标签作为建议。
+- 你已经设过、它有不同意见的，显示成建议，点「采纳」才改。
+- 描述和子任务只往后加。补充的细节和关联任务写成描述末尾的一段，以「—— Agent 补充」开头；再次完善时替换这一段，你改过的话就另起一段。
+- 结果卡片里每一项都能撤销，前提是这个字段还是 agent 写的值；子任务只撤销还没完成的。
+- 不发 Bark，结果就在任务上。
+
+**整件交出去：项目接力（M5，§9.10）**
+
+要 agent 把整件事做完，走项目接力：把任务建成 Codex 项目，在客户端里接着做。单条任务上不再提供「执行」入口。`execute` / `followup` 的接口、验收面板和 git 快照暂时保留，接力时再决定复用还是删掉。现在只有定时 agent 会用到执行。
 
 | kind | 什么时候 | thread | 沙箱 |
 |---|---|---|---|
-| `triage` | 派给 agent 分析 | 新开 | 只读 |
-| `execute` | 看完分析后让它动手，也可以跳过分析直接执行；可以附一段补充要求 | 恢复任务当前的 thread，没有就新开 | 可写 |
+| `refine` | 让 Agent 完善 | 新开 | 只读 |
+| `execute` | 目前没有入口，留给接力 | 恢复任务当前的 thread，没有就新开 | 可写 |
 | `followup` | 验收时追问或要求返工，必须附一段话 | 恢复任务当前的 thread | 可写 |
 | `scheduled` | 重复任务 + `assignee = agent`，到期时由调度器自动入队 | 每次新开 | 可写 |
 
-- `execute` / `followup` 开始时 `agent_state` 变为 `executing`；结束后（成功、失败、中途取消都算）进入 `awaiting_review`，因为可能已经留下了改动，需要你看一眼。排队中就取消的，恢复到派活之前的状态。
+- `agent_state` 只用于执行：开始时为 `executing`，结束后（成功、失败、中途取消都算）进入 `awaiting_review`，因为可能已经留下了改动，需要你看一眼。排队中就取消的，恢复到派活之前的状态。
 - **验收**：面板展示结论、报告和 `commit_before..commit_after` 的 diff。你可以：
   - 通过：任务标记完成，`agent_state` 清空；
   - 追问 / 返工：发起 `followup`；
   - 收回：不完成，`agent_state` 清空，`assignee` 改回 `me`。
+- 「指派给 agent」智能清单用看板查看，按 `agent_state` 分列，另有定时执行一列（§8.2）。侧栏的数字是待验收的任务数。
 - **定时 agent**：调度器每分钟检查到期的「重复 + 指派给 agent」任务。到期时间的算法和提醒一致，全天任务按当天 09:00 计。每一次用 `occurrence` 去重，只入队一次。运行结束后不管成败都完成这一次、推进到下一次（§8.1），再用 Bark 推送结果；不进入待验收，历次结果在运行记录里看。
+- 旧版的「分析」（`triage`）会把任务改成指派给 agent，进入「待你决策」。迁移时这些任务改回你名下，`triage` 运行只保留在历史记录里。
 
 ### 9.3 运行输出
 
 每种运行都用 output schema 约束最终输出，schema 和提示词在 `backend/app/runner/prompts.py`。
 
-分析（`triage`）：
+完善（`refine`）：
 
 ```json
 {
   "summary": "一句话复述要做什么",
-  "verdict": "actionable | needs_decision | needs_info | merge_or_drop",
-  "duplicates": [{"task_id": "…", "title": "…", "reason": "…"}],
+  "details": "补充到描述里的纯文本：背景、要点和来源链接、完成标准；可以为空",
+  "related": [{"task_id": "…", "relation": "duplicate | before | after | related", "reason": "…"}],
   "priority": 3,
-  "suggested_due": "2026-10-03",
+  "due": "2026-10-03",
   "tags": ["工作"],
   "subtasks": ["…"],
-  "agent_can_do": ["agent 可以直接完成的部分"],
   "questions": ["需要你回答的问题"],
-  "notes": "判断依据"
+  "notes": "优先级和截止日期的判断依据"
 }
 ```
+
+runner 保存结果时，给 `related` 补上任务标题（找不到的丢掉），另加 `applied`，记录实际写进任务的内容：`priority`、`due_date`、`tag_ids`、`subtask_ids`、`content_block`。前端靠它区分「已补充」和「建议」，并实现撤销。
 
 执行（`execute` / `followup` / `scheduled`）：
 
@@ -581,7 +591,7 @@ agent/                    git 仓库
 ### 9.5 运行流程（runner）
 
 1. 从 SQLite 领取一个 `queued` 运行，在事务里改为 `running`
-2. 准备工作目录；可写的运行先 git commit，记下 `commit_before`（只读的分析不做快照）
+2. 准备工作目录；可写的运行先 git commit，记下 `commit_before`（只读的完善不做快照）
 3. 通过适配层启动或恢复 thread，cwd 为工作目录
 4. 事件逐条追加到 `runs/<run-id>.jsonl`；app 的 SSE 接口读取这个文件推给前端
 5. 结束后（包括失败和取消）git commit 记下 `commit_after`，写回结果，更新任务的 `agent_state`，发 Bark
@@ -610,11 +620,11 @@ Codex Python SDK（`openai-codex`）自带 Codex 程序，服务器上不需要�
   - `config_overrides` 注册 todo MCP server：`mcp_servers.todo.url="http://127.0.0.1:8000/mcp/"`，并设 `default_tools_approval_mode="approve"`。不设这一项，无人值守模式下每次 MCP 调用都会因为需要审批而失败。MCP 必须在这里注册，按 thread 传的 `config` 不会加载 MCP server（已实测）。
   - 环境变量加 `NO_PROXY=127.0.0.1,localhost`：机器上有 HTTP 代理时，Codex 连本机地址也会走代理，返回 502（已实测）。
 - **每个 thread**：`approval_mode=deny_all`（不审批，越界的操作直接失败，由 agent 自己换办法），`cwd` 为任务工作区。
-  - 分析（triage）：`sandbox=read_only`，只读不写。
+  - 完善（refine）：`sandbox=read_only`，只读不写。
   - 执行（`execute` / `followup` / `scheduled`）：`sandbox=workspace_write`。SDK 的沙箱预设不能带额外的可写目录，所以可写目录在启动时用 `sandbox_workspace_write.writable_roots` 设为 `agent/` 和 `agent-env/`。命令目前不联网，M5 会打开（§9.10）；调研用 Codex 自带的网页搜索（`web_search="live"`，已实测）。
-  - 执行时恢复分析时的 thread：thread 本身是只读创建的，turn 上再传 `sandbox=workspace_write` 就能写（已实测）。
+  - 执行时恢复之前的 thread（比如完善时开的）：thread 本身是只读创建的，turn 上再传 `sandbox=workspace_write` 就能写（已实测）。
   - uv、npm、pip 的缓存目录通过环境变量指向 `agent-env/`，避免写到沙箱外面。
-- **每个 turn**：分析用 `output_schema` 约束输出（schema 和提示词在 `backend/app/runner/prompts.py`）。
+- **每个 turn**：完善和执行都用 `output_schema` 约束输出（schema 和提示词在 `backend/app/runner/prompts.py`）。
 
 Codex 沙箱依赖 bubblewrap 和非特权 user namespace。KVM 虚拟化的 VPS 一般可用，OpenVZ/LXC 类的可能不行；Ubuntu 23.10 以后默认用 AppArmor 限制这个功能，需要单独给 `/usr/bin/bwrap` 放行（见[部署手册](deploy.md)）。Codex 用的是系统的 bwrap，不是自带的。条件不满足时 Codex 启动会给出警告。
 
@@ -639,29 +649,28 @@ agent 分两层。小事在待办里做完，大活换到官方 Codex 客户端�
 
 | | 第一层：待办 Agent | 第二层：客户端接力 |
 |---|---|---|
-| 做什么 | 分析（初筛）、完善事项、查资料、读一两个附件给结论、定时任务、简短产出 | 多文档读写，产出报告、表格、代码，来回改好几轮 |
+| 做什么 | 完善事项（补细节、找关联、定优先级和日期）、定时任务 | 整件事交给 agent：查资料、读写多个文档，产出报告、表格、代码，来回改好几轮 |
 | 在哪用 | 网页，手机也能用 | ChatGPT 桌面版通过 SSH 连到服务器 |
 | 界面 | 现有的 Agent 面板、建议卡、追问框 | 官方完整界面 |
 | 联网 | 可以：网页搜索，命令也能联网 | 由客户端里的权限设置决定 |
-| 谁发起 | 派给 Agent、定时运行 | 你主动接手 |
+| 谁发起 | 让 Agent 完善、定时运行 | 你把任务交出去 |
 
 **第一层：在现有流程上小改**
 
-- §9.2 的流程（分析 → 待你决策 → 执行 → 待验收）和 §9.3 的分析卡片保持不变。
+- §9.2 的完善流程和结果卡片保持不变。
 - **联网**：
-  - 分析和执行的 turn 都打开命令联网。每个 turn 的 `sandboxPolicy` 支持 `readOnly` 和 `workspaceWrite` 各自带 `networkAccess: true`（查过协议）。
+  - 完善和定时执行的 turn 都打开命令联网。每个 turn 的 `sandboxPolicy` 支持 `readOnly` 和 `workspaceWrite` 各自带 `networkAccess: true`（查过协议）。
   - SDK 的 `sandbox=` 预设没有这个开关，适配层要改成传完整的 `sandboxPolicy`。
   - 网页搜索照旧。
-- **追问**：回答改成自由格式的 Markdown，不再套执行的 output schema。分析和执行仍然用 schema，因为程序要解析它们的结果。
 - **读 Office 文件**：
   - 服务器预装 `poppler-utils`（pdftotext）、`pandoc`，并在 `agent-env/` 的 Python 环境里装 openpyxl、python-docx、python-pptx。
   - agent 家的 AGENTS.md 写明有这些工具。
   - 能联网以后也可以临时安装，但预装更稳。
-- **建议接力**：分析结果增加 `handoff`（是否建议到客户端做，以及理由）。附件多、要产出多个文件的任务，前端把「到 Codex 客户端继续」放到显眼位置。
+- **建议接力**：完善结果增加 `handoff`（这件事是否适合整件交给 agent，以及理由）。附件多、要产出多个文件的任务，前端把「交给 Agent」放到显眼位置。
 
 **第二层：接力**
 
-- **入口**：任务上的「到 Codex 客户端继续」按钮。点击后：
+- **入口**：任务上的「交给 Agent」按钮，整件事交出去都走这里（单条任务上已经没有「执行」入口，§9.2）。点击后：
   - runner 用 `project/create` 把 `tasks/<task-id>/` 建成 Codex 项目，`metadata` 里记 `pd_task_id`；
   - 在这个文件夹里写一份 `HANDOFF.md`：任务、附件路径、已查到的内容、当前结论；
   - 页面上告诉你在客户端里打开哪个远程项目。
@@ -682,7 +691,7 @@ agent 分两层。小事在待办里做完，大活换到官方 Codex 客户端�
   - 改成常驻进程后，MCP 注册要从 runner 的启动参数挪到 `PD_CODEX_HOME/config.toml`，客户端发起的对话才能用上待办工具。
   - 常驻进程会自动更新，runner 的 SDK 版本可能跟不上协议变化。要么关掉它的自动更新，要么 runner 跟着升级。
 - **上线后要做的验证**：
-  1. runner 通过 `proxy` 连接常驻进程，分析、执行照常；
+  1. runner 通过 `proxy` 连接常驻进程，完善、定时执行照常；
   2. 桌面版 SSH 连过来，接的是同一个进程，能看到 runner 的项目和对话；
   3. 客户端发起的对话能调用待办 MCP；
   4. 接力时能直接打开第一层用过的那段对话，上下文完整。
@@ -715,7 +724,7 @@ agent 分两层。小事在待办里做完，大活换到官方 Codex 客户端�
 | 不纳入 `excluded` | 不读 | 不读 | 不读 |
 
 - 新清单默认「工作」，收集箱默认「个人」。在清单设置里修改。
-- 只有全库 Agent 受这个开关限制。回顾页的统计只在本地计算，照常显示；单条任务派给 Agent 是你主动发起的，也不受影响。
+- 只有全库 Agent 受这个开关限制。回顾页的统计只在本地计算，照常显示；单条任务的完善是你主动发起的，也不受影响。
 - 「不纳入」的清单内容不会发给 Codex，适合放健康、家庭这类私事。
 
 **数据模型**
@@ -795,7 +804,7 @@ agent 分两层。小事在待办里做完，大活换到官方 Codex 客户端�
 - [x] 在 VPS 上确认 Codex 沙箱可用（Ubuntu 24.04：只读挡住写入；可写模式只能写 `agent/`，不联网）
 - [x] runner 进程、Codex 适配层、`agent_runs` 队列
 - [x] todo MCP server
-- [x] triage 与建议卡片
+- [x] triage 与建议卡片（M5 期间改为「完善」，§9.2）
 - [x] 「指派给 agent」看板（按 `agent_state` 分列）
 - [x] 运行事件 SSE、运行记录查看器
 - [x] 登录态运维：`waiting_auth`、Bark 告警、重新登录按钮（真实的设备码登录流程尚未实测）
@@ -811,10 +820,10 @@ agent 分两层。小事在待办里做完，大活换到官方 Codex 客户端�
 
 ### M5：两层 Agent（设计中，§9.10）
 
+- [x] 单条任务的 Agent 改为「完善」：空字段直接填，已设过的给建议，可撤销；去掉单条任务上的执行入口（§9.2）
 - [ ] 待办 Agent 联网（每个 turn 用 `sandboxPolicy` 打开 `networkAccess`）
-- [ ] 追问改为自由格式回答
 - [ ] 服务器预装文档工具，写进 agent 家的 AGENTS.md
-- [ ] 分析结果增加 `handoff`，前端显示接力入口
+- [ ] 完善结果增加 `handoff`，前端显示接力入口
 - [ ] MCP `deliver` 工具
 - [ ] 接力：任务文件夹建成 Codex 项目，写 `HANDOFF.md`
 - [ ] VPS 上完成 §9.10 的 4 项验证；通过后 runner 改为经 `proxy` 连接常驻进程

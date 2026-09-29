@@ -239,7 +239,7 @@ def test_topic_context_in_task_runs(api, factory, config):
         row = topic(db, "项目上下文", [task["id"], other["id"], secret["id"]])
         row.summary, row.status = "摘要" * 400, "在推进"
         db.commit()
-    run = api.post(f"/tasks/{task['id']}/agent/triage")
+    run = api.post(f"/tasks/{task['id']}/agent/refine")
     runner = Runner(factory, config, FakeAdapter())
     prompt = runner.prepare(run["id"])[1]
     assert "项目上下文" in prompt and "在推进" in prompt and "相关任务" in prompt

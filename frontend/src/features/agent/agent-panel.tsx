@@ -2,36 +2,28 @@ import { useState } from "react"
 import { Link } from "react-router"
 import { format } from "date-fns"
 import { toast } from "sonner"
-import { BotIcon, ChevronRightIcon, HistoryIcon, LoaderCircleIcon, PlayIcon, SearchIcon } from "lucide-react"
+import { ChevronRightIcon, HistoryIcon, LoaderCircleIcon, SparklesIcon } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
 import {
   KIND_LABELS,
   isActive,
   isExecution,
-  triageResult,
+  refineResult,
   useCancelRun,
-  useExecute,
+  useRefine,
   useRefreshTaskOnRunFinish,
   useTaskRuns,
-  useTriage,
   type AgentRun,
 } from "@/features/agent/api"
-import { AgentComposer, ExecutionCard } from "@/features/agent/execution-card"
+import { ExecutionCard } from "@/features/agent/execution-card"
+import { RefineCard } from "@/features/agent/refine-card"
 import { RunLog } from "@/features/agent/run-log"
-import { SuggestionCard } from "@/features/agent/suggestion-card"
 import type { Task } from "@/lib/api/types"
 
 function statusText(run: AgentRun) {
-  const verb = run.kind === "triage" ? "分析" : "执行"
+  const verb = run.kind === "refine" ? "完善" : run.kind === "triage" ? "分析" : "执行"
   switch (run.status) {
     case "queued":
       return "排队中"
@@ -48,55 +40,24 @@ function statusText(run: AgentRun) {
   }
 }
 
-const EXECUTE_PLACEHOLDER = "补充要求（可选）：重点、范围、交付物的格式…（⌘↩ 开始）"
-
-/** Header button: hand the task to the agent, for analysis or straight to execution. */
-export function AgentDispatchButton({ task }: { task: Task }) {
+/** Header button: the agent fills in details, related tasks, priority and due date. You still do the task. */
+export function AgentRefineButton({ task }: { task: Task }) {
   const { data: runs = [] } = useTaskRuns(task.id)
-  const triage = useTriage()
-  const execute = useExecute()
-  const [composing, setComposing] = useState(false)
-  const busy = isActive(runs[0]) || triage.isPending || execute.isPending
-  const disabled = busy || task.status !== "open" || !!task.deleted_at
-  const onError = (err: Error) => toast.error(err.message)
+  const refine = useRefine()
+  const busy = isActive(runs[0]) || refine.isPending
+  const label = busy ? "Agent 正在处理" : "让 Agent 完善：补充细节、找关联任务、定优先级和截止日期"
 
   return (
-    <>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="icon-sm" aria-label="派给 Agent" title={busy ? "Agent 正在处理" : "派给 Agent"} disabled={disabled}>
-            {busy ? <LoaderCircleIcon className="animate-spin" /> : <BotIcon />}
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          <DropdownMenuItem onSelect={() => triage.mutate(task.id, { onError })}>
-            <SearchIcon />
-            分析一下
-          </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => setComposing(true)}>
-            <PlayIcon />
-            直接执行…
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <Dialog open={composing} onOpenChange={setComposing}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>让 Agent 执行</DialogTitle>
-            <DialogDescription>它会在自己的工作目录里完成「{task.title}」，结束后交给你验收。</DialogDescription>
-          </DialogHeader>
-          <AgentComposer
-            placeholder={EXECUTE_PLACEHOLDER}
-            submitLabel="开始执行"
-            busy={execute.isPending}
-            onCancel={() => setComposing(false)}
-            onSubmit={(message) =>
-              execute.mutate({ taskId: task.id, message }, { onSuccess: () => setComposing(false), onError })
-            }
-          />
-        </DialogContent>
-      </Dialog>
-    </>
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      aria-label="让 Agent 完善"
+      title={label}
+      disabled={busy || task.status !== "open" || !!task.deleted_at}
+      onClick={() => refine.mutate(task.id, { onError: (err) => toast.error(err.message) })}
+    >
+      {busy ? <LoaderCircleIcon className="animate-spin" /> : <SparklesIcon />}
+    </Button>
   )
 }
 
@@ -123,34 +84,33 @@ function RunHistory({ runs, selected, onSelect }: { runs: AgentRun[]; selected: 
   )
 }
 
-/** Agent state for one task: progress, the triage suggestions, execution results and review. */
+/** Agent activity on one task: refine results, execution results and review, run history. */
 export function AgentPanel({ task }: { task: Task }) {
   const { data: runs = [] } = useTaskRuns(task.id)
   const latest = runs[0]
   useRefreshTaskOnRunFinish(latest)
-  const triage = useTriage()
-  const execute = useExecute()
+  const refine = useRefine()
   const cancel = useCancelRun()
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [logOpen, setLogOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
-  const [showDone, setShowDone] = useState(false)
-  const [composing, setComposing] = useState(false)
+  const [shown, setShown] = useState<boolean | null>(null)
+  const [openedAt] = useState(() => Date.now())
 
   if (!latest) return null
   const run = runs.find((r) => r.id === selectedId) ?? latest
   const isLatest = run.id === latest.id
   const active = isActive(run)
-  const onError = (err: Error) => toast.error(err.message)
-  const reanalyze = () => triage.mutate(task.id, { onError })
-  const triaged = triageResult(run)
-  const pending = isLatest && !!triaged && task.agent_state === "awaiting_decision"
+  const refined = refineResult(run)
+  // Fresh results open by themselves; older ones stay folded behind a button.
+  const recent = !!run.finished_at && openedAt - new Date(run.finished_at).getTime() < 3_600_000
+  const open = shown ?? (!isLatest || recent || !!refined?.questions.length)
   const reviewing = isLatest && !active && isExecution(run) && task.agent_state === "awaiting_review"
 
   return (
     <section className="grid grid-cols-1 gap-2">
       <div className="flex items-center gap-2 text-xs text-muted-foreground">
-        {active ? <LoaderCircleIcon className="size-3.5 animate-spin" /> : <BotIcon className="size-3.5" />}
+        {active ? <LoaderCircleIcon className="size-3.5 animate-spin" /> : <SparklesIcon className="size-3.5" />}
         <span className={cn(run.status === "failed" && "text-red-500")}>
           Agent · {statusText(run)}
           {!isLatest && `（${format(new Date(run.created_at), "M/d HH:mm")}）`}
@@ -161,9 +121,19 @@ export function AgentPanel({ task }: { task: Task }) {
               取消
             </Button>
           )}
-          {!active && triaged && !pending && (
-            <Button variant="ghost" size="xs" onClick={() => setShowDone((s) => !s)}>
-              {showDone ? "收起" : "查看分析"}
+          {!active && refined && (
+            <Button variant="ghost" size="xs" onClick={() => setShown(!open)}>
+              {open ? "收起" : "查看结果"}
+            </Button>
+          )}
+          {!active && isLatest && run.kind === "refine" && (
+            <Button
+              variant="ghost"
+              size="xs"
+              disabled={refine.isPending || task.status !== "open"}
+              onClick={() => refine.mutate(task.id, { onError: (err) => toast.error(err.message) })}
+            >
+              {run.status === "failed" ? "重试" : "重新完善"}
             </Button>
           )}
           {runs.length > 1 && (
@@ -186,7 +156,7 @@ export function AgentPanel({ task }: { task: Task }) {
           selected={run.id}
           onSelect={(id) => {
             setSelectedId(id === latest.id ? null : id)
-            setShowDone(true)
+            setShown(true)
           }}
         />
       )}
@@ -197,38 +167,10 @@ export function AgentPanel({ task }: { task: Task }) {
         </p>
       )}
 
-      {run.kind === "triage" && run.status === "failed" && (
-        <div className="flex items-center gap-2 text-sm">
-          <span className="min-w-0 flex-1 text-red-500">{run.error ?? "未知错误"}</span>
-          {isLatest && (
-            <Button size="xs" variant="outline" onClick={reanalyze} disabled={triage.isPending}>
-              重试
-            </Button>
-          )}
-        </div>
-      )}
-      {triaged && (pending || showDone) && (
-        <SuggestionCard
-          task={task}
-          result={triaged}
-          onReanalyze={reanalyze}
-          onExecute={pending ? () => setComposing(true) : undefined}
-          busy={triage.isPending || execute.isPending}
-        />
-      )}
-      {pending && composing && (
-        <AgentComposer
-          placeholder={EXECUTE_PLACEHOLDER}
-          submitLabel="开始执行"
-          busy={execute.isPending}
-          onCancel={() => setComposing(false)}
-          onSubmit={(message) =>
-            execute.mutate({ taskId: task.id, message }, { onSuccess: () => setComposing(false), onError })
-          }
-        />
-      )}
+      {run.status === "failed" && !isExecution(run) && <p className="text-sm text-red-500">{run.error ?? "未知错误"}</p>}
+      {refined && open && <RefineCard task={task} result={refined} busy={refine.isPending} />}
 
-      {isExecution(run) && !active && (isLatest || showDone) && <ExecutionCard task={task} run={run} reviewing={reviewing} />}
+      {isExecution(run) && !active && (isLatest || open) && <ExecutionCard task={task} run={run} reviewing={reviewing} />}
 
       <div>
         <button
