@@ -1,3 +1,4 @@
+import logging
 from datetime import UTC, date, datetime, time
 from zoneinfo import ZoneInfo
 
@@ -7,8 +8,10 @@ from sqlalchemy import and_, or_, select
 from app.core.config import config
 from app.models import Section, Settings, Tag, Task, TaskCompletion, TaskList
 from app.schemas.tasks import TaskCreate, TaskPatch
-from app.services import drive, knowledge, review, tasks
+from app.services import agent, bark, drive, knowledge, review, tasks
 from app.services.ordering import key_for
+
+logger = logging.getLogger(__name__)
 
 
 class TodoTools:
@@ -203,6 +206,31 @@ class TodoTools:
                 values["tag_ids"] = ids
             return self.full(db, tasks.update(db, task_id, TaskPatch(**values)))
 
+    def deliver(self, task_id: str, files: list[str], summary: str) -> dict:
+        """Hand the finished deliverables of a task back to the user. files are paths in your
+        home: absolute, relative to the task folder tasks/<task_id>/, or relative to the home.
+        They are copied into the user's drive under 「Agent 产出/<task title>/」 and attached to
+        the task, which then waits for the user's review. summary says in one or two sentences
+        what was done. Call it only when the deliverables are final.
+        """
+        with self.factory() as db:
+            entries = agent.deliver(db, task_id, files, summary)
+            task = db.get(Task, task_id)
+            url = db.get(Settings, 1).bark_url
+        if url:
+            try:
+                bark.send(
+                    url,
+                    f"交付：{task.title}",
+                    summary,
+                    self.config.public_base_url if self.config else None,
+                    group="agent",
+                    path=f"/tasks/{task_id}",
+                )
+            except Exception:
+                logger.exception("Bark delivery notification failed")
+        return {"task_id": task_id, "delivered": [entry.path for entry in entries]}
+
 
 def create_mcp(session_factory, app_config=config):
     mcp = MCPServer("todo", instructions="Personal todo tools. Read tasks to understand context.")
@@ -215,6 +243,7 @@ def create_mcp(session_factory, app_config=config):
         "review",
         "list_topics",
         "get_topic",
+        "deliver",
     ):
         mcp.tool()(getattr(tools, name))
     return mcp

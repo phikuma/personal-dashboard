@@ -289,7 +289,7 @@ export function CompletedPage() {
 
 const AGENT_COLUMNS: { key: string; label: string; hint: string }[] = [
   { key: "executing", label: "执行中", hint: "Agent 正在执行" },
-  { key: "awaiting_review", label: "待验收", hint: "Agent 做完了，等你验收" },
+  { key: "awaiting_review", label: "待验收", hint: "Agent 做完或交回了，等你验收" },
 ]
 
 /** Tasks handed to the agent, one column per agent state. Read-only: states move by actions. */

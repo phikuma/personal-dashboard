@@ -111,6 +111,19 @@ def test_analysed_tasks_go_back_to_the_user(tmp_path, monkeypatch):
                     **stamps,
                 ),
             )
+        with engine.begin() as connection:
+            connection.execute(
+                runs.insert(),
+                dict(
+                    id="r7",
+                    task_id="executed",
+                    kind="deliver",
+                    status="succeeded",
+                    prompt="",
+                    cancel_requested=False,
+                    **stamps,
+                ),
+            )
         command.downgrade(migration, "e6a10b3c942f")
         with engine.connect() as connection:
             assert connection.scalar(text("SELECT count(*) FROM agent_runs")) == 5

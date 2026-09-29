@@ -10,6 +10,7 @@ PRIORITY_LABELS = {0: "无", 1: "低", 3: "中", 5: "高"}
 REFINE_INSTRUCTIONS = """\
 你是用户的个人助理，负责「完善」用户的一条待办：补充细节、找出关联任务、定好优先级和截止日期。\
 这件事由用户自己去做，你不执行它，也不修改任何数据；系统会根据你的输出更新任务。
+需要查资料时可以用网页搜索，命令也能联网（比如用 curl 读网页）；附件用 pdftotext、pandoc 或 python 读。
 
 工作步骤：
 1. 弄清这件事要什么，用一句话复述（summary）。
@@ -35,6 +36,9 @@ REFINE_INSTRUCTIONS = """\
 已有子任务时只补缺少的关键步骤，不要重复。
 8. questions：只有用户本人知道、又会影响怎么做的问题；没有就返回空数组。
 9. notes：用 1~2 句话说明优先级和截止日期的判断依据。
+10. handoff：这件事适不适合整件交给 agent 去做（suggested），用一句话说明理由（reason）。\
+要读写多个文件、产出报告、表格、文档或代码、需要来回改好几轮的才建议；\
+需要用户本人出面、做决定或线下完成的，不建议。
 
 所有文字用中文，简洁具体，不要客套。
 """
@@ -54,6 +58,7 @@ REFINE_SCHEMA = {
         "subtasks",
         "questions",
         "notes",
+        "handoff",
     ],
     "properties": {
         "summary": {"type": "string", "description": "一句话复述这件事要什么"},
@@ -80,6 +85,12 @@ REFINE_SCHEMA = {
         "subtasks": _STRINGS,
         "questions": _STRINGS,
         "notes": {"type": "string"},
+        "handoff": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["suggested", "reason"],
+            "properties": {"suggested": {"type": "boolean"}, "reason": {"type": "string"}},
+        },
     },
 }
 
@@ -156,7 +167,7 @@ EXECUTE_INSTRUCTIONS = """\
 当前目录是你的家（git 仓库）内的任务工作区 tasks/<task-id>/，遵循仓库根目录 AGENTS.md。
 把 Markdown 报告、笔记、脚本、数据等交付物放在任务工作区，使用清晰的文件名。
 对未来任务有帮助的长期笔记放在家目录 memory/，可复用脚本放在 tools/。
-shell 命令没有网络访问能力；调研使用网页搜索工具，在报告中引用来源 URL。
+命令可以联网；调研优先用网页搜索，在报告中引用来源 URL。读 PDF、Word、Excel、PPT 用 pdftotext、pandoc 或 python。
 不要运行 git commit，系统会在运行前后自动保存快照。
 可用 todo 工具 search_tasks、get_task 获取上下文；需要用户决定或亲自完成的事项，
 用 create_task 创建 assignee 为 me 的子任务，parent_id 设为当前任务 id。
@@ -180,7 +191,7 @@ EXECUTE_SCHEMA = {
 }
 
 
-def execute_prompt(
+def handoff_markdown(
     task,
     *,
     now_local: datetime,
@@ -192,21 +203,41 @@ def execute_prompt(
     subtasks: list[tuple[str, bool]],
     message: str | None,
 ) -> str:
-    lines = _task_lines(
+    """HANDOFF.md: what a task handed to the agent is about, for the runner's first turn and
+    for anyone who opens the project in the Codex client later (§9.10)."""
+    lines = [f"# 交接：{task.title}", ""]
+    lines += _task_lines(
         task,
         now_local,
         timezone,
         list_name,
         task_tags,
         subtasks,
-        "待执行的任务：",
+        "任务：",
         drive_root,
         attachments,
     )
     if message:
-        lines += ["", "用户补充要求：", message]
-    lines += ["", "现在开始实际完成这项任务。"]
+        lines += ["", "## 用户补充要求", "", message]
+    lines += [
+        "",
+        "## 怎么做",
+        "",
+        "- 这件事由你整件完成：调研、起草、产出文件。用户可能在 Codex 客户端里打开这个项目，接着和你对话。",
+        "- 进度、做过的决定和下一步写在当前目录的 NOTES.md，换一段对话也能接上。",
+        "- 需要用户决定或亲自做的事，用 todo 工具 create_task 建 assignee 为 me 的子任务，"
+        f"parent_id 为 {task.id}。",
+        f'- 交付物定稿后调用 todo 工具 deliver(task_id="{task.id}", files=[...], summary="...")：'
+        "文件会复制进云盘、挂到任务上，用户在待办里验收。没做完就不要调用。",
+    ]
     return "\n".join(lines)
+
+
+def execute_prompt(handoff: str) -> str:
+    return (
+        "用户把下面这件事整件交给了你。当前目录是它的 Codex 项目，说明也保存在 HANDOFF.md：\n\n"
+        f"{handoff}\n\n现在开始做。最终回答须符合输出 schema。"
+    )
 
 
 def followup_prompt(message: str) -> str:

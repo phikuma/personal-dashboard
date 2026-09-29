@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react"
 import { format, parseISO } from "date-fns"
 import { toast } from "sonner"
-import { FlagIcon } from "lucide-react"
+import { FlagIcon, SendIcon } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 import { dayLabel } from "@/lib/dates"
@@ -59,7 +59,15 @@ function currentDue(task: Task) {
 }
 
 /** Result of a refine run: what the agent filled in (undoable) and what it only suggests. */
-export function RefineCard({ task, result, busy }: { task: Task; result: RefineResult; busy?: boolean }) {
+type Props = {
+  task: Task
+  result: RefineResult
+  busy?: boolean
+  /** Opens the hand-over dialog; the card offers it when the agent suggests handing over. */
+  onHandOff?: () => void
+}
+
+export function RefineCard({ task, result, busy, onHandOff }: Props) {
   const updateTask = useUpdateTask()
   const deleteTask = useDeleteTask()
   const createTag = useCreateTag()
@@ -245,6 +253,19 @@ export function RefineCard({ task, result, busy }: { task: Task; result: RefineR
             ))}
           </ul>
         </Group>
+      )}
+
+      {result.handoff?.suggested && onHandOff && task.status === "open" && !task.agent_state && (
+        <div className="flex items-start gap-3 rounded-md bg-muted/60 p-2.5 text-sm">
+          <div className="min-w-0 flex-1">
+            <span className="font-medium">适合整件交给 Agent：</span>
+            {result.handoff.reason}
+          </div>
+          <Button size="xs" variant="outline" className="shrink-0" disabled={disabled} onClick={onHandOff}>
+            <SendIcon />
+            交给 Agent…
+          </Button>
+        </div>
       )}
 
       {result.questions.length > 0 && (

@@ -1,4 +1,6 @@
+import re
 from datetime import timedelta
+from pathlib import Path
 
 from fastapi import HTTPException
 from sqlalchemy import func, select, update
@@ -7,13 +9,23 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.types import utcnow
 from app.models import AgentRun, AgentRuntime, Settings, Tag, Task, TaskList
-from app.schemas.agent import AgentRunOut, AgentStatus, RefineApplied, RefineResult, Related
+from app.schemas.agent import (
+    AgentRunOut,
+    AgentStatus,
+    ExecuteResult,
+    RefineApplied,
+    RefineResult,
+    Related,
+)
 from app.schemas.tasks import TaskCreate
-from app.services import tasks
+from app.services import drive, tasks
 from app.services.reminders import anchor
 from app.services.tasks import get
 
 FINAL = ("succeeded", "failed", "cancelled")
+ACTIVE = ("queued", "running", "waiting_auth")
+# Same folder the web app's "收进云盘" uses for agent output.
+DELIVERY_DIR = "Agent 产出"
 
 
 def runtime(db):
@@ -253,3 +265,62 @@ def apply_refine(db, task, output, previous_block, day):
             db.flush()
             applied.subtask_ids.append(child.id)
     return RefineResult(**fields, related=related, applied=applied)
+
+
+def deliverable(home, task_id, name):
+    """A file the agent names, as a path relative to its home: absolute, relative to the task's
+    folder (its working directory) or relative to the home."""
+    path = Path(name)
+    candidates = [path] if path.is_absolute() else [home / "tasks" / task_id / path, home / path]
+    for candidate in candidates if name.strip() and ".." not in path.parts else []:
+        candidate = candidate.resolve()
+        if (
+            candidate not in (home, home / "tasks")
+            and candidate.is_relative_to(home)
+            and candidate.exists()
+        ):
+            return candidate.relative_to(home).as_posix()
+    raise HTTPException(400, f"找不到文件（只能交付 agent 家里的文件）：{name}")
+
+
+def deliver(db, task_id, files, summary):
+    """Hand a task's deliverables back: copy them into the drive, attach them to the task and
+    put it up for review (§9.10). Runs outside the runner are recorded as a `deliver` run."""
+    task = get(db, Task, task_id)
+    if task.status != "open":
+        raise HTTPException(400, "只能交付未完成的任务")
+    if not files:
+        raise HTTPException(400, "没有要交付的文件")
+    home = (drive.data_dir(db) / "agent").resolve()
+    paths = [deliverable(home, task.id, name) for name in dict.fromkeys(files)]
+    folder = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", task.title).strip(" .")[:80] or "任务"
+    entries = [drive.import_agent(db, path, f"{DELIVERY_DIR}/{folder}") for path in paths]
+    for entry in entries:
+        drive.attach(db, task.id, entry.id)
+    task = get(db, Task, task_id)
+    task.assignee, task.agent_state = "agent", "awaiting_review"
+    active = db.scalar(
+        select(AgentRun.id).where(AgentRun.task_id == task.id, AgentRun.status.in_(ACTIVE))
+    )
+    if active is None:
+        now = utcnow()
+        result = ExecuteResult(
+            summary=summary,
+            outcome="done",
+            report=summary,
+            files=[entry.path for entry in entries],
+            questions=[],
+            next_steps=[],
+        )
+        db.add(
+            AgentRun(
+                task_id=task.id,
+                kind="deliver",
+                status="succeeded",
+                result=result.model_dump(mode="json"),
+                started_at=now,
+                finished_at=now,
+            )
+        )
+    db.commit()
+    return entries

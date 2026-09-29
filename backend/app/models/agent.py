@@ -27,8 +27,8 @@ class AgentRun(Entity, Base):
             sqlite_where=text("kind = 'report' AND status IN ('queued','running','waiting_auth')"),
         ),
         CheckConstraint(
-            "kind IN ('refine', 'triage', 'execute', 'followup', 'scheduled', 'knowledge', "
-            "'report')"
+            "kind IN ('refine', 'triage', 'execute', 'followup', 'scheduled', 'deliver', "
+            "'knowledge', 'report')"
         ),
         CheckConstraint(
             "status IN ('queued', 'running', 'waiting_auth', 'succeeded', 'failed', 'cancelled')"

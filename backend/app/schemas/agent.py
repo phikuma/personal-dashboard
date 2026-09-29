@@ -43,6 +43,12 @@ class RelatedIn(Output):
     reason: str
 
 
+class Handoff(Output):
+    model_config = ConfigDict(extra="forbid")
+    suggested: bool
+    reason: str
+
+
 class RefineOutput(Output):
     """What Codex returns for a `refine` run (REFINE_SCHEMA)."""
 
@@ -56,6 +62,8 @@ class RefineOutput(Output):
     subtasks: list[str]
     questions: list[str]
     notes: str
+    # Results from before M5 have no handoff advice.
+    handoff: Handoff | None = None
 
 
 class Related(RelatedIn):
@@ -143,7 +151,9 @@ class AgentRunOut(EntityOut):
     # Library-wide runs (`knowledge`, `report`) have no task.
     task_id: str | None
     task_title: str | None
-    kind: Literal["refine", "triage", "execute", "followup", "scheduled", "knowledge", "report"]
+    kind: Literal[
+        "refine", "triage", "execute", "followup", "scheduled", "deliver", "knowledge", "report"
+    ]
     status: RunStatus
     prompt: str
     result: RefineResult | TriageResult | ExecuteResult | KnowledgeResult | ReportResult | None

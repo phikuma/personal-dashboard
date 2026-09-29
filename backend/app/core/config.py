@@ -13,6 +13,8 @@ class Config(BaseSettings):
     frontend_dist: Path = Path(__file__).resolve().parents[3] / "frontend/dist"
 
     codex_home: Path | None = None
+    # Connect to the shared app-server (pd-codex.service) instead of starting one (§9.10).
+    codex_daemon: bool = False
     agent_concurrency: int = Field(1, ge=1)
     app_url: str = "http://127.0.0.1:8000"
     agent_turn_timeout: int = Field(900, ge=1)

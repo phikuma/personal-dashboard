@@ -10,6 +10,7 @@ import {
   MoreHorizontalIcon,
   RepeatIcon,
   RotateCcwIcon,
+  SendIcon,
   TimerIcon,
   Trash2Icon,
   XIcon,
@@ -29,6 +30,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Skeleton } from "@/components/ui/skeleton"
 import { AgentPanel, AgentRefineButton } from "@/features/agent/agent-panel"
+import { HandoffDialog } from "@/features/agent/handoff-dialog"
 import { Attachments } from "@/features/drive/attachments"
 import { useFocusActions, useFocusStats } from "@/features/focus/api"
 import { formatDuration } from "@/features/focus/use-focus-clock"
@@ -112,9 +114,11 @@ function DetailBody({ task }: { task: Task }) {
   const trashed = !!task.deleted_at
   const update = (body: TaskUpdate) => updateTask.mutate({ id: task.id, body })
   const list = lists.find((l) => l.id === task.list_id)
+  const [handingOff, setHandingOff] = useState(false)
 
   return (
     <div className="flex h-full flex-col">
+      <HandoffDialog task={task} open={handingOff} onOpenChange={setHandingOff} />
       <div className="flex h-12 shrink-0 items-center gap-1 border-b px-3">
         <TaskCheckbox
           className="mx-1"
@@ -152,6 +156,12 @@ function DetailBody({ task }: { task: Task }) {
                     <TimerIcon />
                     开始专注
                   </DropdownMenuItem>
+                  {!task.repeat_rule && task.status === "open" && !trashed && (
+                    <DropdownMenuItem disabled={task.agent_state === "executing"} onSelect={() => setHandingOff(true)}>
+                      <SendIcon />
+                      交给 Agent…
+                    </DropdownMenuItem>
+                  )}
                   {task.repeat_rule && (
                     <DropdownMenuItem
                       onSelect={() => update({ assignee: task.assignee === "agent" ? "me" : "agent" })}

@@ -21,6 +21,7 @@ from app.runner.prompts import (
     REFINE_SCHEMA,
     execute_prompt,
     followup_prompt,
+    handoff_markdown,
     refine_prompt,
     scheduled_prompt,
 )
@@ -213,7 +214,7 @@ class Runner:
         with self.factory() as db:
             run = db.get(AgentRun, id)
             if run.task_id is None:
-                return None, run.prompt, run.kind, None
+                return None, run.prompt, run.kind, None, None
             task = db.get(Task, run.task_id)
             if task.deleted_at:
                 raise ValueError("任务已删除")
@@ -249,15 +250,21 @@ class Runner:
                     ),
                 )
             elif run.kind == "execute":
-                run.prompt = execute_prompt(task, **context, subtasks=subtasks, message=run.message)
+                handoff = handoff_markdown(task, **context, subtasks=subtasks, message=run.message)
+                cwd = self.home / "tasks" / task.id
+                cwd.mkdir(parents=True, exist_ok=True)
+                (cwd / "HANDOFF.md").write_text(handoff + "\n", encoding="utf-8")
+                run.prompt = execute_prompt(handoff)
             elif run.kind == "followup":
                 run.prompt = followup_prompt(run.message)
             else:
                 run.prompt = scheduled_prompt(task, **context, occurrence=run.occurrence)
             run.prompt += knowledge.context(db, task.id)
             db.commit()
-            thread_id = task.codex_thread_id if run.kind in ("execute", "followup") else None
-            return task.id, run.prompt, run.kind, thread_id
+            # A handoff starts a fresh thread in the task's project (or picks its own thread back
+            # up after a re-login); a followup continues the task's thread.
+            thread_id = {"followup": task.codex_thread_id, "execute": run.thread_id}.get(run.kind)
+            return task.id, run.prompt, run.kind, thread_id, task.title
 
     def cancelled(self, id):
         with self.factory() as db:
@@ -298,9 +305,12 @@ class Runner:
             return
         interrupted = False
         try:
-            task_id, prompt, kind, thread_id = self.prepare(id)
+            task_id, prompt, kind, thread_id, title = self.prepare(id)
             cwd = self.home / "tasks" / task_id
             cwd.mkdir(parents=True, exist_ok=True)
+            project_id = None
+            if kind == "execute":
+                project_id = await self.adapter.ensure_project(task_id, title, cwd)
             if writable:
                 await self.save_snapshot(id, "before")
             path = self.config.data_dir / "runs" / f"{id}.jsonl"
@@ -324,6 +334,7 @@ class Runner:
                         thread_id=thread_id,
                         sandbox=Sandbox.workspace_write if writable else Sandbox.read_only,
                         effort="high" if writable else "medium",
+                        project_id=project_id,
                     ),
                     self.config.agent_execute_timeout
                     if writable

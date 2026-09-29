@@ -17,16 +17,17 @@ export const isActive = (run?: AgentRun) => !!run && ACTIVE_RUN_STATES.includes(
 export const KIND_LABELS: Record<AgentRun["kind"], string> = {
   refine: "完善",
   triage: "分析",
-  execute: "执行",
+  execute: "交给 Agent",
   followup: "追问",
   scheduled: "定时执行",
+  deliver: "交付",
   knowledge: "更新总览",
   report: "周报",
 }
 
-/** execute / followup / scheduled: runs that may write files and end in review. */
+/** execute / followup / scheduled / deliver: runs that may produce files and end in review. */
 export const isExecution = (run?: AgentRun) =>
-  !!run && (run.kind === "execute" || run.kind === "followup" || run.kind === "scheduled")
+  !!run && (run.kind === "execute" || run.kind === "followup" || run.kind === "scheduled" || run.kind === "deliver")
 
 export const refineResult = (run?: AgentRun) =>
   run?.kind === "refine" && run.result ? (run.result as RefineResult) : null
@@ -66,6 +67,21 @@ export function useRefine() {
   return useMutation({
     mutationFn: (taskId: string) =>
       unwrap(api.POST("/api/v1/tasks/{id}/agent/refine", { params: { path: { id: taskId } } })),
+    onSettled: invalidate,
+  })
+}
+
+/** Hand the whole task over: the runner makes its folder a Codex project and starts on it. */
+export function useHandOff() {
+  const invalidate = useInvalidateAgent()
+  return useMutation({
+    mutationFn: ({ taskId, message }: { taskId: string; message?: string | null }) =>
+      unwrap(
+        api.POST("/api/v1/tasks/{id}/agent/execute", {
+          params: { path: { id: taskId } },
+          body: { message: message?.trim() || null },
+        }),
+      ),
     onSettled: invalidate,
   })
 }

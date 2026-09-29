@@ -133,13 +133,14 @@ function NextSteps({ task, steps, disabled }: { task: Task; steps: string[]; dis
 /** Agent output paths are relative to its home; tolerate absolute ones too. */
 const homePath = (path: string) => (path.startsWith("/") ? (path.split("/agent/").pop() ?? path) : path)
 
-function ProducedFiles({ paths }: { paths: string[] }) {
+/** Files in the agent's home, or (for a delivery) already copied into the drive. */
+function ProducedFiles({ paths, root }: { paths: string[]; root: "agent" | "drive" }) {
   const navigate = useNavigate()
   const { importFromAgent } = useDriveMutations()
   const [preview, setPreview] = useState<number | null>(null)
   const files = paths.map((p) => {
-    const path = homePath(p)
-    return { root: "agent" as const, path, name: path.split("/").pop() ?? path, mime: null, size: null }
+    const path = root === "agent" ? homePath(p) : p
+    return { root, path, name: path.split("/").pop() ?? path, mime: null, size: null }
   })
   return (
     <>
@@ -156,6 +157,7 @@ function ProducedFiles({ paths }: { paths: string[] }) {
               >
                 {file.path}
               </button>
+              {root === "agent" && (
               <Button
                 variant="ghost"
                 size="xs"
@@ -176,6 +178,7 @@ function ProducedFiles({ paths }: { paths: string[] }) {
               >
                 收进云盘
               </Button>
+              )}
             </li>
           )
         })}
@@ -240,6 +243,12 @@ export function ExecutionCard({ task, run, reviewing }: Props) {
         <span className="text-xs text-muted-foreground">{KIND_LABELS[run.kind]}</span>
       </div>
 
+      {(run.kind === "execute" || run.kind === "followup") && (
+        <p className="text-xs text-muted-foreground">
+          在 ChatGPT 桌面版里打开远程项目「{task.title}」，可以接着和它聊；做完它会把文件交回这里。
+        </p>
+      )}
+
       {run.message && (
         <blockquote className="border-l-2 pl-3 text-xs whitespace-pre-wrap text-muted-foreground">{run.message}</blockquote>
       )}
@@ -247,12 +256,14 @@ export function ExecutionCard({ task, run, reviewing }: Props) {
       {result ? (
         <>
           <p className="text-sm font-medium">{result.summary}</p>
-          <div className="max-h-[28rem] overflow-y-auto">
-            <Markdown>{result.report}</Markdown>
-          </div>
+          {result.report !== result.summary && (
+            <div className="max-h-[28rem] overflow-y-auto">
+              <Markdown>{result.report}</Markdown>
+            </div>
+          )}
           {result.files.length > 0 && (
-            <Section label="产出文件">
-              <ProducedFiles paths={result.files} />
+            <Section label={run.kind === "deliver" ? "已交付到云盘" : "产出文件"}>
+              <ProducedFiles paths={result.files} root={run.kind === "deliver" ? "drive" : "agent"} />
             </Section>
           )}
           {result.questions.length > 0 && (

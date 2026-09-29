@@ -30,6 +30,7 @@ RESULT = {
     "subtasks": [],
     "questions": [],
     "notes": "信息充足",
+    "handoff": {"suggested": False, "reason": "一步就能做完"},
 }
 
 
@@ -52,6 +53,10 @@ class FakeAdapter:
 
     async def account(self):
         return self.state, "user@example.com" if self.state == "ok" else None
+
+    async def ensure_project(self, task_id, name, root):
+        self.projects = getattr(self, "projects", []) + [(task_id, name, root)]
+        return f"project-{task_id}"
 
     async def start_device_login(self):
         async def wait():
@@ -415,7 +420,16 @@ def test_execution_result_and_snapshots(api, factory, config, monkeypatch, kind)
 
     asyncio.run(scenario())
     call = adapter.calls[0]
-    assert call["thread_id"] == (None if kind == "scheduled" else "refine-thread")
+    assert call["thread_id"] == ("refine-thread" if kind == "followup" else None)
+    if kind == "execute":
+        cwd = config.data_dir / "agent" / "tasks" / task["id"]
+        assert adapter.projects == [(task["id"], "测试分析", cwd)]
+        assert call["project_id"] == f"project-{task['id']}"
+        handoff = (cwd / "HANDOFF.md").read_text()
+        assert handoff.startswith("# 交接：测试分析") and "请列出来源" in handoff
+        assert f'deliver(task_id="{task["id"]}"' in handoff and handoff.strip() in call["prompt"]
+    else:
+        assert call["project_id"] is None
     assert call["sandbox"] == Sandbox.workspace_write and call["effort"] == "high"
     assert call["instructions"] == EXECUTE_INSTRUCTIONS and call["schema"] == EXECUTE_SCHEMA
     if kind == "execute":

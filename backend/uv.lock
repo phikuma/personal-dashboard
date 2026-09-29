@@ -845,6 +845,7 @@ dependencies = [
     { name = "python-dateutil" },
     { name = "sqlalchemy" },
     { name = "uuid6" },
+    { name = "websockets" },
 ]
 
 [package.dev-dependencies]
@@ -867,6 +868,7 @@ requires-dist = [
     { name = "python-dateutil", specifier = ">=2.9.0.post0" },
     { name = "sqlalchemy", specifier = ">=2.1.1" },
     { name = "uuid6", specifier = ">=2025.0.1" },
+    { name = "websockets", specifier = ">=17.1" },
 ]
 
 [package.metadata.requires-dev]

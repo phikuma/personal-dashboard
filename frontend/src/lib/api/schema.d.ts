@@ -1272,7 +1272,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "refine" | "triage" | "execute" | "followup" | "scheduled" | "knowledge" | "report";
+            kind: "refine" | "triage" | "execute" | "followup" | "scheduled" | "deliver" | "knowledge" | "report";
             /**
              * Status
              * @enum {string}
@@ -1638,6 +1638,13 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /** Handoff */
+        Handoff: {
+            /** Suggested */
+            suggested: boolean;
+            /** Reason */
+            reason: string;
+        };
         /** IcsFeedCreate */
         IcsFeedCreate: {
             /** Name */
@@ -1952,6 +1959,7 @@ export interface components {
             questions: string[];
             /** Notes */
             notes: string;
+            handoff: components["schemas"]["Handoff"] | null;
             applied: components["schemas"]["RefineApplied"];
         };
         /** Related */

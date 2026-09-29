@@ -518,14 +518,15 @@ data/
 
 **整件交出去：项目接力（M5，§9.10）**
 
-要 agent 把整件事做完，走项目接力：把任务建成 Codex 项目，在客户端里接着做。单条任务上不再提供「执行」入口。`execute` / `followup` 的接口、验收面板和 git 快照暂时保留，接力时再决定复用还是删掉。现在只有定时 agent 会用到执行。
+任务菜单里的「交给 Agent…」（完善结果建议交出去时，卡片上也有这个按钮）：runner 把任务文件夹建成 Codex 项目，先开工；你可以在 ChatGPT 桌面版里打开这个远程项目接着做，做完它用 `deliver` 把文件交回来验收。详见 §9.10。
 
 | kind | 什么时候 | thread | 沙箱 |
 |---|---|---|---|
-| `refine` | 让 Agent 完善 | 新开 | 只读 |
-| `execute` | 目前没有入口，留给接力 | 恢复任务当前的 thread，没有就新开 | 可写 |
-| `followup` | 验收时追问或要求返工，必须附一段话 | 恢复任务当前的 thread | 可写 |
-| `scheduled` | 重复任务 + `assignee = agent`，到期时由调度器自动入队 | 每次新开 | 可写 |
+| `refine` | 让 Agent 完善 | 新开 | 只读，可联网 |
+| `execute` | 交给 Agent（项目接力的第一轮），可以附一段补充要求 | 在任务的 Codex 项目里新开；因为掉线重跑时接着用自己的 thread | 可写，可联网 |
+| `followup` | 验收时追问或要求返工，必须附一段话 | 恢复任务当前的 thread | 可写，可联网 |
+| `scheduled` | 重复任务 + `assignee = agent`，到期时由调度器自动入队 | 每次新开 | 可写，可联网 |
+| `deliver` | 客户端里的对话调用 `deliver` 交付时记一条，不真正运行 | — | — |
 
 - `agent_state` 只用于执行：开始时为 `executing`，结束后（成功、失败、中途取消都算）进入 `awaiting_review`，因为可能已经留下了改动，需要你看一眼。排队中就取消的，恢复到派活之前的状态。
 - **验收**：面板展示结论、报告和 `commit_before..commit_after` 的 diff。你可以：
@@ -609,6 +610,7 @@ agent/                    git 仓库
 - `search_tasks(query, filters)`、`get_task(id)`：查询，用于去重和了解上下文
 - `create_task(...)`：包括给你建「需要你决定」的任务
 - `update_task(id, ...)`：只允许改标题、正文、标签、子任务、优先级、日期；不能把任务标记完成，不能删除
+- `deliver(task_id, files, summary)`：交付（M5，§9.10）
 
 云盘不走 MCP：Codex 沙箱不限制读，提示词里给出云盘根目录和任务附件的绝对路径，agent 直接读；`get_task` 也返回附件路径。agent 不能写云盘（它不在可写目录里），产出放在自己的家里，由你决定是否收进云盘。
 
@@ -643,62 +645,63 @@ Codex 的 refresh token 只能用一次，每次续期都会轮换；多个进�
 
 runner 只通过 `codex_adapter.py` 使用 Codex：启动/恢复 thread、运行、事件流、鉴权检查。以后换成其他 agent，只替换这一层。
 
-### 9.10 两层：待办 Agent 与客户端接力（M5，设计中）
+### 9.10 两层：待办 Agent 与客户端接力（M5）
 
-agent 分两层。小事在待办里做完，大活换到官方 Codex 客户端里接着做。两层都在服务器上执行，文件只有一份。
+agent 分两层。单条任务的细节在待办里完善；整件事交出去时，换到官方的 Codex 客户端里接着做。两层都在服务器上执行，文件只有一份。
 
 | | 第一层：待办 Agent | 第二层：客户端接力 |
 |---|---|---|
 | 做什么 | 完善事项（补细节、找关联、定优先级和日期）、定时任务 | 整件事交给 agent：查资料、读写多个文档，产出报告、表格、代码，来回改好几轮 |
-| 在哪用 | 网页，手机也能用 | ChatGPT 桌面版通过 SSH 连到服务器 |
-| 界面 | 现有的 Agent 面板、建议卡、追问框 | 官方完整界面 |
-| 联网 | 可以：网页搜索，命令也能联网 | 由客户端里的权限设置决定 |
-| 谁发起 | 让 Agent 完善、定时运行 | 你把任务交出去 |
+| 在哪用 | 网页，手机也能用 | 交出去后 agent 先在服务器上开工；你在 ChatGPT 桌面版里通过 SSH 打开这个远程项目接着做 |
+| 界面 | Agent 面板、完善结果卡片 | 官方完整界面；结果回到待办里验收 |
+| 联网 | 可以：网页搜索，命令也能联网 | 同左 |
+| 谁发起 | 让 Agent 完善、定时运行 | 你点「交给 Agent…」 |
 
-**第一层：在现有流程上小改**
+**第一层**
 
-- §9.2 的完善流程和结果卡片保持不变。
-- **联网**：
-  - 完善和定时执行的 turn 都打开命令联网。每个 turn 的 `sandboxPolicy` 支持 `readOnly` 和 `workspaceWrite` 各自带 `networkAccess: true`（查过协议）。
-  - SDK 的 `sandbox=` 预设没有这个开关，适配层要改成传完整的 `sandboxPolicy`。
-  - 网页搜索照旧。
-- **读 Office 文件**：
-  - 服务器预装 `poppler-utils`（pdftotext）、`pandoc`，并在 `agent-env/` 的 Python 环境里装 openpyxl、python-docx、python-pptx。
-  - agent 家的 AGENTS.md 写明有这些工具。
-  - 能联网以后也可以临时安装，但预装更稳。
-- **建议接力**：完善结果增加 `handoff`（这件事是否适合整件交给 agent，以及理由）。附件多、要产出多个文件的任务，前端把「交给 Agent」放到显眼位置。
+- **联网**：每个 turn 传完整的 `sandboxPolicy`：完善是 `readOnly`，执行是 `workspaceWrite`（带 `writableRoots`），都设 `networkAccess: true`。SDK 的 `sandbox=` 预设没有这个开关，所以适配层直接调用 SDK 内部的 `_start_turn`（SDK 版本锁定，由测试覆盖）。
+- **读文档**：服务器预装 `poppler-utils`（pdftotext）和 `pandoc`；部署脚本在 `agent-env/py` 建一个 Python 环境，装 openpyxl、python-docx、python-pptx、pypdf，并放在 agent 的 `PATH` 最前面。agent 家的 AGENTS.md 写明了这些工具。
+- **建议接力**：完善结果带 `handoff`（适不适合整件交出去，以及理由）。建议交出去时，结果卡片上显示「交给 Agent…」。
 
 **第二层：接力**
 
-- **入口**：任务上的「交给 Agent」按钮，整件事交出去都走这里（单条任务上已经没有「执行」入口，§9.2）。点击后：
-  - runner 用 `project/create` 把 `tasks/<task-id>/` 建成 Codex 项目，`metadata` 里记 `pd_task_id`；
-  - 在这个文件夹里写一份 `HANDOFF.md`：任务、附件路径、已查到的内容、当前结论；
-  - 页面上告诉你在客户端里打开哪个远程项目。
-- **连接方式**：ChatGPT 桌面版「设置 → Connections」添加服务器这台 SSH 主机，选 `tasks/<task-id>/` 作为远程项目。
-  - SSH 走 Cloudflare Access：`~/.ssh/config` 里配 `ProxyCommand cloudflared access ssh`，服务器不对外开 SSH 端口。
-  - SSH 私钥只放在你的 Mac 上。
-- **结果回流**：MCP 加一个 `deliver(task_id, files, summary)` 工具：
-  - 把文件复制到云盘「交付/<任务名>/」，并挂为任务附件；
-  - 任务进入「待验收」，在待办里点通过才算完成，保持 §9.6「agent 不能把任务标记完成」这条规则。
-- **一个 app-server，多个客户端**：理想状态是服务器上只跑一个常驻的 app-server（`codex app-server daemon`，pd 用户，`PD_CODEX_HOME`）。
-  - runner 不再自己启动 app-server，而是通过 `codex app-server proxy` 接到这个常驻进程；桌面版 SSH 进来也接到同一个进程。
-  - 好处：
-    - 只有一个进程持有登录凭据，§9.8 的 refresh token 冲突不存在了；
-    - runner 的对话和项目在客户端里直接能看到、接着聊；
-    - 客户端里建的项目，待办这边也能看到。
-  - 本机已验证：同一个 app-server 可以同时接多个客户端，一个客户端建的项目和对话，另一个立刻能列出来，并收到 `project/changed`、`thread/started` 通知。
-  - 桌面版的 SSH 远程确实复用常驻进程，这一点还没实测。依据是 CLI 里的 `daemon bootstrap`（「为 SSH 使用安装常驻管理」）、`daemon start`（「已在运行就不重复启动」）和 `proxy` 命令。
-  - 改成常驻进程后，MCP 注册要从 runner 的启动参数挪到 `PD_CODEX_HOME/config.toml`，客户端发起的对话才能用上待办工具。
-  - 常驻进程会自动更新，runner 的 SDK 版本可能跟不上协议变化。要么关掉它的自动更新，要么 runner 跟着升级。
-- **上线后要做的验证**：
-  1. runner 通过 `proxy` 连接常驻进程，完善、定时执行照常；
-  2. 桌面版 SSH 连过来，接的是同一个进程，能看到 runner 的项目和对话；
-  3. 客户端发起的对话能调用待办 MCP；
-  4. 接力时能直接打开第一层用过的那段对话，上下文完整。
-- **如果第 2 项不成立**（桌面版另起了自己的进程）：给 SSH 用户单独一个 `CODEX_HOME`、单独登录一次。两边的对话历史不互通，接力靠 `HANDOFF.md`。
+1. **交出去**：你在任务菜单里点「交给 Agent…」，可以附一段补充要求。任务改为指派给 agent、`agent_state = executing`，排一次 `execute` 运行。
+2. **runner 开工**：
+   - 在 `tasks/<task-id>/` 写 `HANDOFF.md`：任务、描述、子任务、附件路径、补充要求，以及怎么交付；
+   - 找到这个任务的 Codex 项目（按 `metadata.pd_task_id`），没有就用 `project/create` 新建，项目名是任务标题。项目在客户端里删掉后，它的 idempotency key 不能再用，所以每次新建都用新的 key；
+   - 在项目里新开 thread（`thread/start` 带 `projectId`），按 HANDOFF.md 做第一轮，结束后照常进入「待验收」，并推送 Bark。
+3. **你接着做**：在 ChatGPT 桌面版「设置 → Connections」里添加这台服务器（SSH 直连，用户 `pd`，用你 Mac 上的密钥），打开项目「任务标题」。runner 开的那段对话和已经产出的文件都在里面，可以接着聊。
+4. **交回来**：agent 定稿后调用 MCP 工具 `deliver(task_id, files, summary)`：
+   - 文件可以写绝对路径、相对任务文件夹或相对 agent 家的路径，只能是 agent 家里的文件；
+   - 复制进云盘「Agent 产出/<任务标题>/」，挂为任务附件；
+   - 任务进入「待验收」。不是在 runner 的运行里调用的（也就是来自客户端），就记一条 `deliver` 运行，面板上能看到摘要和文件，并推送 Bark；
+   - 在待办里点「验收通过」才算完成，保持 §9.6「agent 不能把任务标记完成」这条规则。
+5. 也可以在待办里「追问 / 返工」：`followup` 恢复任务当前的 thread，也就是项目里那段对话。
+
+**一个 app-server，多个客户端**
+
+- 服务器上跑一个常驻的 Codex app-server：`pd-codex.service` 运行 `python -m app.runner.daemon`。它用 `app.runner.codex_adapter` 里同一套环境变量和 `-c` 配置（todo MCP、可写目录、联网、网页搜索），然后 exec `codex app-server --listen unix://`。socket 在 `PD_CODEX_HOME/app-server-control/app-server-control.sock`。
+- 这个 socket 上跑的是 WebSocket（每条 JSON-RPC 一个文本帧），`codex app-server proxy` 只是原样转发字节；Python SDK 只会通过子进程的 stdio 收发按行分隔的 JSON。所以 runner（`PD_CODEX_DAEMON=true`）让 SDK 启动 `python -m app.runner.codex_bridge <socket>`，由它在两者之间转换。
+- 桌面版通过 SSH 登录 `pd` 用户，在服务器上运行 `codex`。为了让它连上同一个进程：`/home/pd/.codex` 链接到 `PD_CODEX_HOME`，`/usr/local/bin/codex` 链接到 runner 用的同一个 codex。
+- 好处：
+  - 只有一个进程持有登录凭据，§9.8 的 refresh token 冲突不存在了；
+  - runner 的对话和项目在客户端里直接能看到、接着聊；
+  - 客户端发起的对话也能用 todo MCP（包括 `deliver`），因为 MCP 注册在这个进程的启动参数里；
+  - 这个进程不是 `codex app-server daemon` 管理的，不会自己更新；Codex 跟着 `openai-codex` 依赖一起升级。
+- 部署脚本只在 `uv.lock`、`daemon.py` 或 `codex_adapter.py` 变化时重启 `pd-codex`，因为重启会打断客户端里正在进行的对话。
+- 已验证（2026-09，服务器上，用临时的 `CODEX_HOME`）：
+  - 两个客户端连同一个进程，一个建的项目另一个马上能列出来；
+  - 同一个 key 重复 `project/create` 返回同一个项目；`thread/start` 带 `projectId` 可以把新对话放进项目；
+  - 没有 turn 的 thread 不会出现在 `thread/list` 里。
+- **还要你用桌面版验证**：
+  1. 桌面版 SSH 连过来，接的是同一个进程，能看到 runner 建的项目和对话；
+  2. 客户端里发起的对话能调用 todo 工具，`deliver` 能把文件交回来；
+  3. 接着 runner 开的那段对话聊，上下文完整。
+- **如果第 1 项不成立**（桌面版自己起了进程）：给 SSH 会话单独一个 `CODEX_HOME`，单独登录一次，并在它的 config.toml 里注册 todo MCP。两边的对话历史不互通，接力靠 `HANDOFF.md` 和 `NOTES.md`。
 - **暂不考虑**：
-  - 手机上的 ChatGPT 遥控。目前手机看不到 SSH 远程项目（openai/codex#23527），在无界面的 Linux 上配对也有问题（#31183）。手机上先用第一层。
+  - 手机上的 ChatGPT 遥控。目前手机看不到 SSH 远程项目（openai/codex#23527），在无界面的 Linux 上配对也有问题（#31183）。手机上用第一层，交出去也能在手机上点，agent 会先开工。
   - 让 Mac 本机执行。那样附件和产出要在两台机器间同步。
+  - SSH 走 Cloudflare Access。服务器的 22 端口本来就对外开放，先直连，见 §12。
 
 **调研结论（2026-09）**：ChatGPT 云端的「项目」（chatgpt.com 侧边栏里那种）没有 API。9 月 8 日 OpenAI 在开发者社区答复「没有时间表」。能用程序创建的只有 Codex 的本地项目（app-server 的 `project/*`，实验接口）。
 
@@ -821,12 +824,13 @@ agent 分两层。小事在待办里做完，大活换到官方 Codex 客户端�
 ### M5：两层 Agent（设计中，§9.10）
 
 - [x] 单条任务的 Agent 改为「完善」：空字段直接填，已设过的给建议，可撤销；去掉单条任务上的执行入口（§9.2）
-- [ ] 待办 Agent 联网（每个 turn 用 `sandboxPolicy` 打开 `networkAccess`）
-- [ ] 服务器预装文档工具，写进 agent 家的 AGENTS.md
-- [ ] 完善结果增加 `handoff`，前端显示接力入口
-- [ ] MCP `deliver` 工具
-- [ ] 接力：任务文件夹建成 Codex 项目，写 `HANDOFF.md`
-- [ ] VPS 上完成 §9.10 的 4 项验证；通过后 runner 改为经 `proxy` 连接常驻进程
+- [x] 待办 Agent 联网（每个 turn 用 `sandboxPolicy` 打开 `networkAccess`）
+- [x] 服务器预装文档工具，写进 agent 家的 AGENTS.md
+- [x] 完善结果增加 `handoff`，前端显示接力入口
+- [x] MCP `deliver` 工具
+- [x] 接力：任务文件夹建成 Codex 项目，写 `HANDOFF.md`，runner 先开工
+- [x] 常驻的 app-server（`pd-codex`），runner 经桥接连接
+- [ ] 用桌面版完成 §9.10 的 3 项验证
 
 ### M6：知识层与总览（§9.11、§8.9）
 
@@ -846,7 +850,7 @@ agent 分两层。小事在待办里做完，大活换到官方 Codex 客户端�
 - **runner 不直接访问数据库**：改为通过 app 的内部接口领任务、回传事件，配合专用用户使用。
 - **systemd 加固选项**：`ProtectSystem`、`ProtectHome`、`ReadWritePaths` 等。
 - **收紧联网范围**：M5 打开命令联网后，用 Codex 的网络策略按域名放行，防止 agent 被网页内容诱导，把云盘文件发出去。
-- **接力用的 SSH 用户**：只给工作区写权限，云盘只读，读不到 `app.db` 和各类凭据。
+- **接力用的 SSH 用户**：只给工作区写权限，云盘只读，读不到 `app.db` 和各类凭据。目前桌面版直接以 `pd` 登录，pd 能碰的它都能碰；SSH 也可以改走 Cloudflare Access，不再对外开 22 端口。
 
 ## 13. 待定
 

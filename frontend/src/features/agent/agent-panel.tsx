@@ -18,11 +18,13 @@ import {
   type AgentRun,
 } from "@/features/agent/api"
 import { ExecutionCard } from "@/features/agent/execution-card"
+import { HandoffDialog } from "@/features/agent/handoff-dialog"
 import { RefineCard } from "@/features/agent/refine-card"
 import { RunLog } from "@/features/agent/run-log"
 import type { Task } from "@/lib/api/types"
 
 function statusText(run: AgentRun) {
+  if (run.kind === "deliver") return "已交付"
   const verb = run.kind === "refine" ? "完善" : run.kind === "triage" ? "分析" : "执行"
   switch (run.status) {
     case "queued":
@@ -96,6 +98,7 @@ export function AgentPanel({ task }: { task: Task }) {
   const [historyOpen, setHistoryOpen] = useState(false)
   const [shown, setShown] = useState<boolean | null>(null)
   const [openedAt] = useState(() => Date.now())
+  const [handingOff, setHandingOff] = useState(false)
 
   if (!latest) return null
   const run = runs.find((r) => r.id === selectedId) ?? latest
@@ -168,7 +171,10 @@ export function AgentPanel({ task }: { task: Task }) {
       )}
 
       {run.status === "failed" && !isExecution(run) && <p className="text-sm text-red-500">{run.error ?? "未知错误"}</p>}
-      {refined && open && <RefineCard task={task} result={refined} busy={refine.isPending} />}
+      {refined && open && (
+        <RefineCard task={task} result={refined} busy={refine.isPending} onHandOff={() => setHandingOff(true)} />
+      )}
+      <HandoffDialog task={task} open={handingOff} onOpenChange={setHandingOff} />
 
       {isExecution(run) && !active && (isLatest || open) && <ExecutionCard task={task} run={run} reviewing={reviewing} />}
 

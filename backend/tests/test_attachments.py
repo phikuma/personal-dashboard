@@ -95,7 +95,7 @@ def test_runner_prompts_have_live_absolute_attachment_paths(api, config, factory
         db.commit()
         run_id = run.id
     runner = Runner(factory, config, adapter=object())
-    _, prompt, returned_kind, _ = runner.prepare(run_id)
+    _, prompt, returned_kind, _, _ = runner.prepare(run_id)
     root = (config.data_dir / "drive").resolve()
     assert returned_kind == kind
     assert f"云盘在 {root}，你可以直接读取里面的文件（只读）。" in prompt
