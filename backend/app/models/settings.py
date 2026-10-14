@@ -18,3 +18,9 @@ class Settings(Timestamps, Base):
     pomo_auto_start_next: Mapped[bool] = mapped_column(default=False)
     report_template_personal: Mapped[str | None] = mapped_column(Text)
     report_template_work: Mapped[str | None] = mapped_column(Text)
+    # Passport badge (§8.10); empty profile fields fall back to the badge's own defaults.
+    badge_name: Mapped[str | None]
+    badge_title: Mapped[str | None]
+    badge_org: Mapped[str | None]
+    badge_url: Mapped[str | None]
+    badge_status: Mapped[str] = mapped_column(default="available")

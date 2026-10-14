@@ -8,6 +8,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.api import (
     agent,
+    badge,
     calendar,
     drive,
     focus,
@@ -98,6 +99,7 @@ def create_app(app_config: Config | None = None, session_factory=None):
     app.state.session_factory = session_factory
     for router in (
         agent.router,
+        badge.router,
         calendar.router,
         drive.router,
         ics.router,

@@ -489,6 +489,23 @@ data/
 - **手机**：以「最近的主线」榜为主，图谱放在下面，可以拖动和缩放。
 - **接口**：`GET /api/v1/overview?window=30`，返回主题、活跃度（按周）、连线；`GET /api/v1/topics/{id}`。活跃度由后端从回顾的同一批数据（§8.8）按主题汇总。
 
+### 8.10 电子工牌
+
+FoloToy AI Passport（ESP32-C3）做的电子工牌，通过 Wi-Fi 直连本应用：显示名片、当前状态和「今天」的待办，在工牌上勾选完成、切换状态。工牌固件与同步协议在本仓库之外（`super/ai-passport` 的 `feature/badge` 分支、`super/badge-protocol`）。
+
+- **鉴权**：工牌不能完成邮箱验证码登录。在 Access 里为 `/api/v1/badge/` 建单独的 Application，策略 Action 选 **Service Auth**，包含一个 service token；工牌每个请求带 `CF-Access-Client-Id` / `CF-Access-Client-Secret`。app 本身不再鉴权（同 §2）。
+- **`GET /api/v1/badge/snapshot`**：工牌要显示的全部内容，序列化后 ≤ 4096 字节。
+  - `profile`：`settings.badge_name/title/org/url`，没配置的字段为空串，工牌用自己的默认值。
+  - `status`：`settings.badge_status`；番茄钟处于未暂停的专注阶段时，覆盖为 `focus`，`until` 为 `ends_at`。可选状态是固定的一组（available / focus / meeting / lunch / away）。
+  - `todos`：「今天」智能清单（§8.1，含逾期）里的顶层任务，按优先级、到期时间排序，最多 20 条；标题按 UTF-8 字节截断到 69 字节。放不下 4096 字节时从末尾丢弃。
+  - `tz_min`：设置里时区当前的 UTC 偏移（分钟），工牌据此显示本地时间。
+  - `etag`：以上内容的哈希。请求带 `If-None-Match` 且一致时返回 304。
+- **`POST /api/v1/badge/ops`**：工牌离线时产生的操作，`{"ops": [...]}` → `{"accepted": [op_id...]}`。
+  - 按 `op_id` 幂等：处理过的记在 `badge_ops` 表里，再次上传只回 accepted，不重复执行。
+  - `todo.done`：走和网页勾选同一条路径（`services.tasks.apply`），重复任务照常顺延；`done=false` 重新打开。任务不存在或已删除时也 accepted 并丢弃，否则它会永远卡在工牌上。
+  - `status.set`：写 `settings.badge_status`，未知的 key 忽略。
+- **表**：`badge_ops`：`op_id`（主键）、`created_at`。settings 加 `badge_name`、`badge_title`、`badge_org`、`badge_url`、`badge_status`。
+
 ## 9. Agent
 
 ### 9.1 核心映射

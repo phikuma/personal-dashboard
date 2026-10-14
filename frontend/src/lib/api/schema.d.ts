@@ -174,6 +174,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/badge/snapshot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Badge Snapshot */
+        get: operations["badge_snapshot"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/badge/ops": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Badge Ops */
+        post: operations["badge_ops"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/calendar": {
         parameters: {
             query?: never;
@@ -1336,6 +1370,72 @@ export interface components {
             /** File Id */
             file_id: string;
         };
+        /** BadgeAccepted */
+        BadgeAccepted: {
+            /** Accepted */
+            accepted: string[];
+        };
+        /** BadgeOps */
+        BadgeOps: {
+            /** Ops */
+            ops: {
+                [key: string]: unknown;
+            }[];
+        };
+        /** BadgeProfile */
+        BadgeProfile: {
+            /** Name */
+            name: string;
+            /** Title */
+            title: string;
+            /** Org */
+            org: string;
+            /** Url */
+            url: string;
+        };
+        /**
+         * BadgeSnapshot
+         * @description Documented shape only; the endpoint returns pre-encoded JSON so it can cap the byte size.
+         */
+        BadgeSnapshot: {
+            /** Etag */
+            etag: string;
+            profile: components["schemas"]["BadgeProfile"];
+            status: components["schemas"]["BadgeStatusOut"];
+            /** Statuses */
+            statuses: components["schemas"]["BadgeStatusOption"][];
+            /** Todos */
+            todos: components["schemas"]["BadgeTodo"][];
+            /** Tz Min */
+            tz_min: number;
+        };
+        /** BadgeStatusOption */
+        BadgeStatusOption: {
+            /** Key */
+            key: string;
+            /** Text */
+            text: string;
+        };
+        /** BadgeStatusOut */
+        BadgeStatusOut: {
+            /** Key */
+            key: string;
+            /** Text */
+            text: string;
+            /** Until */
+            until: number | null;
+        };
+        /** BadgeTodo */
+        BadgeTodo: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** Done */
+            done: boolean;
+            /** Due */
+            due: number | null;
+        };
         /** Body_import_dida */
         Body_import_dida: {
             /** File */
@@ -2238,6 +2338,16 @@ export interface components {
              * @default
              */
             report_template_work: string;
+            /** Badge Name */
+            badge_name: string | null;
+            /** Badge Title */
+            badge_title: string | null;
+            /** Badge Org */
+            badge_org: string | null;
+            /** Badge Url */
+            badge_url: string | null;
+            /** Badge Status */
+            badge_status: string;
             /**
              * Created At
              * Format: date-time
@@ -2269,6 +2379,16 @@ export interface components {
             report_template_personal?: string | null;
             /** Report Template Work */
             report_template_work?: string | null;
+            /** Badge Name */
+            badge_name?: string | null;
+            /** Badge Title */
+            badge_title?: string | null;
+            /** Badge Org */
+            badge_org?: string | null;
+            /** Badge Url */
+            badge_url?: string | null;
+            /** Badge Status */
+            badge_status?: ("available" | "focus" | "meeting" | "lunch" | "away") | null;
         };
         /** TagCreate */
         TagCreate: {
@@ -3004,6 +3124,77 @@ export interface operations {
                 };
                 content: {
                     "text/event-stream": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    badge_snapshot: {
+        parameters: {
+            query?: never;
+            header?: {
+                "if-none-match"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadgeSnapshot"];
+                };
+            };
+            /** @description The badge already has this etag */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    badge_ops: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BadgeOps"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadgeAccepted"];
                 };
             };
             /** @description Validation Error */
