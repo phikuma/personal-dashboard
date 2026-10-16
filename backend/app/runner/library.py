@@ -80,7 +80,7 @@ class LibraryRun:
             dict(method="runner/progress", payload=dict(stage=stage, done=done, total=total))
         )
 
-    async def ask(self, prompt, schema, effort="medium", instructions=p.KNOWLEDGE_INSTRUCTIONS):
+    async def ask(self, prompt, schema, instructions=p.KNOWLEDGE_INSTRUCTIONS):
         self.check()
         with self.factory() as db:
             run = db.get(AgentRun, self.id)
@@ -94,7 +94,6 @@ class LibraryRun:
                 schema=schema,
                 on_event=self.event,
                 should_cancel=lambda: self.runner.cancelled(self.id),
-                effort=effort,
             ),
             self.runner.config.agent_turn_timeout,
         )
@@ -180,7 +179,7 @@ class LibraryRun:
                     n=len(tasks), low=low, high=high, entities="\n".join(listing)
                 )
             if listing:
-                result = await self.ask(prompt, p.MERGE_SCHEMA, "high")
+                result = await self.ask(prompt, p.MERGE_SCHEMA)
                 with self.factory() as db:
                     k.apply_merge(db, result)
                     db.commit()
@@ -285,7 +284,7 @@ class LibraryRun:
         start = date.fromisoformat(occurrence)
         with self.factory() as db:
             prompt = report_prompt(db, kind, start)
-        result = await self.ask(prompt, p.REPORT_SCHEMA, "high", p.REPORT_INSTRUCTIONS)
+        result = await self.ask(prompt, p.REPORT_SCHEMA, p.REPORT_INSTRUCTIONS)
         self.check()
         with self.factory() as db:
             row = db.scalar(select(Report).where(Report.run_id == self.id))

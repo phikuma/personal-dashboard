@@ -38,6 +38,10 @@ class LoginHandle(Protocol):
     async def cancel(self): ...
 
 
+# One model for every run: refine, chat and the library agent alike (§9.7).
+MODEL = "gpt-5.6-sol"
+EFFORT = "high"
+
 # Every turn is read-only with network access; the SDK's `sandbox=` presets can't turn the
 # network on, so the full policy goes on each turn (§9.7).
 SANDBOX_POLICY = {"type": "readOnly", "networkAccess": True}
@@ -111,9 +115,9 @@ class CodexAdapter:
     async def start_device_login(self) -> LoginHandle:
         return await self.codex.login_chatgpt_device_code()
 
-    async def _start_turn(self, thread, prompt: str, schema: dict | None, effort: str):
+    async def _start_turn(self, thread, prompt: str, schema: dict | None):
         await self.codex._ensure_initialized()
-        params = {"effort": effort, "sandboxPolicy": SANDBOX_POLICY}
+        params = {"effort": EFFORT, "sandboxPolicy": SANDBOX_POLICY}
         if schema is not None:
             params["outputSchema"] = schema
         started, subscription = await self.codex._client._start_turn(
@@ -129,7 +133,6 @@ class CodexAdapter:
         schema: dict | None,
         on_event: Callable[[dict], None],
         should_cancel: Callable[[], bool],
-        effort: str = "medium",
         thread_id: str | None = None,
         restart_prompt: str | None = None,
     ) -> TurnOutcome:
@@ -140,6 +143,7 @@ class CodexAdapter:
         """
         options = dict(
             cwd=str(cwd),
+            model=MODEL,
             sandbox=Sandbox.read_only,
             approval_mode=ApprovalMode.deny_all,
             developer_instructions=instructions,
@@ -164,7 +168,7 @@ class CodexAdapter:
             return await self.codex.thread_start(**options)
 
         thread = await self._retrying(open_thread)
-        turn = await self._start_turn(thread, prompt, schema, effort)
+        turn = await self._start_turn(thread, prompt, schema)
         outcome = TurnOutcome(thread.id, "failed", error="事件流提前结束")
         final, last = "", ""
 

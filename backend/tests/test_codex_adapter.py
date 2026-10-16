@@ -164,6 +164,7 @@ def test_adapter_events(config, monkeypatch, status, error, expected):
     assert len(events) == 4 and all(set(event) == {"ts", "method", "payload"} for event in events)
     assert sdk.thread_args == {
         "cwd": str(config.data_dir),
+        "model": "gpt-5.6-sol",
         "sandbox": module.Sandbox.read_only,
         "approval_mode": module.ApprovalMode.deny_all,
         "developer_instructions": "instructions",
@@ -172,7 +173,7 @@ def test_adapter_events(config, monkeypatch, status, error, expected):
         "thread-123",
         "prompt",
         {
-            "effort": "medium",
+            "effort": "high",
             "outputSchema": {},
             "sandboxPolicy": {"type": "readOnly", "networkAccess": True},
         },

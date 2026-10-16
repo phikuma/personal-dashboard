@@ -627,7 +627,8 @@ Codex Python SDK（`openai-codex`）自带 Codex 程序，服务器上不需要�
   - 同样在这里打开网页搜索：`web_search="live"`（已实测）。
   - 环境变量加 `NO_PROXY=127.0.0.1,localhost`：机器上有 HTTP 代理时，Codex 连本机地址也会走代理，返回 502（已实测）。uv、npm、pip 的缓存目录指向 `agent-env/`；`agent-env/py/bin` 放在 `PATH` 最前面（读文档的工具，见下文）。
 - **每个 thread**：每次新开，`sandbox=read_only`，`approval_mode=deny_all`（不审批，越界的操作直接失败，由 agent 自己换办法），`cwd` 为工作区。
-- **每个 turn**：传完整的 `sandboxPolicy`：`{"type": "readOnly", "networkAccess": true}`，让命令也能联网。SDK 的 `sandbox=` 预设没有联网开关，所以适配层直接调用 SDK 内部的 `_start_turn`（SDK 版本由 `uv.lock` 锁定，由测试覆盖）。同时传 `output_schema` 约束输出，effort 为 `medium`。
+- **每个 turn**：传完整的 `sandboxPolicy`：`{"type": "readOnly", "networkAccess": true}`，让命令也能联网。SDK 的 `sandbox=` 预设没有联网开关，所以适配层直接调用 SDK 内部的 `_start_turn`（SDK 版本由 `uv.lock` 锁定，由测试覆盖）。同时传 `output_schema` 约束输出（聊天不传，§9.12）。
+- **模型**：所有运行（完善、聊天、知识层、周报）都固定用 `gpt-5.6-sol`，effort 为 `high`，写死在 `codex_adapter.py` 的 `MODEL`、`EFFORT`。开 thread 和恢复 thread 时都传 `model`；不传的话用的是账号在 Codex 里的默认模型（当时是 `gpt-6-astra`）。
 - **读文档**：服务器预装 `poppler-utils`（pdftotext）和 `pandoc`；部署脚本在 `agent-env/py` 建一个 Python 环境，装 openpyxl、python-docx、python-pptx、pypdf。agent 家的 AGENTS.md 写明了这些工具。
 
 Codex 沙箱（只读也一样）依赖 bubblewrap 和非特权 user namespace。KVM 虚拟化的 VPS 一般可用，OpenVZ/LXC 类的可能不行；Ubuntu 23.10 以后默认用 AppArmor 限制这个功能，需要单独给 `/usr/bin/bwrap` 放行（见[部署手册](deploy.md)）。Codex 用的是系统的 bwrap，不是自带的。条件不满足时 Codex 启动会给出警告。
