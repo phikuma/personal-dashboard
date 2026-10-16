@@ -174,6 +174,63 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/conversations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Conversations */
+        get: operations["get_conversations"];
+        put?: never;
+        /** Create Conversation */
+        post: operations["create_conversation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/conversations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Conversation */
+        get: operations["get_conversation"];
+        put?: never;
+        post?: never;
+        /** Delete Conversation */
+        delete: operations["delete_conversation"];
+        options?: never;
+        head?: never;
+        /** Rename Conversation */
+        patch: operations["rename_conversation"];
+        trace?: never;
+    };
+    "/api/v1/conversations/{id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send Message
+         * @description Queue the next message; 409 while the previous one is still being answered.
+         */
+        post: operations["send_message"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/drive/list": {
         parameters: {
             query?: never;
@@ -1241,11 +1298,13 @@ export interface components {
             task_id: string | null;
             /** Task Title */
             task_title: string | null;
+            /** Conversation Id */
+            conversation_id: string | null;
             /**
              * Kind
              * @enum {string}
              */
-            kind: "refine" | "triage" | "execute" | "followup" | "scheduled" | "deliver" | "knowledge" | "report";
+            kind: "refine" | "triage" | "execute" | "followup" | "scheduled" | "deliver" | "knowledge" | "report" | "chat";
             /**
              * Status
              * @enum {string}
@@ -1254,7 +1313,7 @@ export interface components {
             /** Prompt */
             prompt: string;
             /** Result */
-            result: components["schemas"]["RefineResult"] | components["schemas"]["TriageResult"] | components["schemas"]["ExecuteResult"] | components["schemas"]["KnowledgeResult"] | components["schemas"]["ReportResult"] | null;
+            result: components["schemas"]["RefineResult"] | components["schemas"]["TriageResult"] | components["schemas"]["ExecuteResult"] | components["schemas"]["KnowledgeResult"] | components["schemas"]["ReportResult"] | components["schemas"]["ChatResult"] | null;
             progress: components["schemas"]["KnowledgeProgress"] | null;
             /** Message */
             message: string | null;
@@ -1381,6 +1440,93 @@ export interface components {
             task: components["schemas"]["TaskOut"];
             /** Projected */
             projected: boolean;
+        };
+        /**
+         * ChatAction
+         * @description A task the chat created or changed through the todo MCP during one turn.
+         */
+        ChatAction: {
+            /**
+             * Tool
+             * @enum {string}
+             */
+            tool: "create_task" | "update_task";
+            /** Task Id */
+            task_id: string | null;
+            /** Title */
+            title: string | null;
+            /** Error */
+            error: string | null;
+        };
+        /**
+         * ChatResult
+         * @description A chat reply (§9.12): plain Markdown, plus what it did to the tasks.
+         */
+        ChatResult: {
+            /** Text */
+            text: string;
+            /** Actions */
+            actions: components["schemas"]["ChatAction"][];
+        };
+        /** ConversationCreate */
+        ConversationCreate: {
+            /** Message */
+            message: string;
+            /** Task Id */
+            task_id?: string | null;
+        };
+        /**
+         * ConversationDetail
+         * @description The conversation and its turns, oldest first: each `chat` run is your message and the
+         *     reply.
+         */
+        ConversationDetail: {
+            /** Id */
+            id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Title */
+            title: string;
+            /** Task Id */
+            task_id: string | null;
+            /** Busy */
+            busy: boolean;
+            /** Turns */
+            turns: components["schemas"]["AgentRunOut"][];
+        };
+        /** ConversationOut */
+        ConversationOut: {
+            /** Id */
+            id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Title */
+            title: string;
+            /** Task Id */
+            task_id: string | null;
+            /** Busy */
+            busy: boolean;
+        };
+        /** ConversationPatch */
+        ConversationPatch: {
+            /** Title */
+            title: string;
         };
         /** Counts */
         Counts: {
@@ -1865,6 +2011,11 @@ export interface components {
             archived?: boolean | null;
             /** Knowledge Scope */
             knowledge_scope?: ("work" | "personal" | "excluded") | null;
+        };
+        /** MessageIn */
+        MessageIn: {
+            /** Message */
+            message: string;
         };
         /** Move */
         Move: {
@@ -2998,6 +3149,202 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CalendarEntry"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_conversations: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_conversation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConversationCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_conversation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_conversation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Result"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rename_conversation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConversationPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_message: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MessageIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationDetail"];
                 };
             };
             /** @description Validation Error */

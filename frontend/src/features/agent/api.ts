@@ -22,6 +22,7 @@ export const KIND_LABELS: Record<AgentRun["kind"], string> = {
   deliver: "交付",
   knowledge: "更新总览",
   report: "周报",
+  chat: "聊天",
 }
 
 /** Old hand-over and scheduled runs: no longer started, still shown in a task's history. */

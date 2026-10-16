@@ -1,4 +1,4 @@
-from app.models.agent import AgentRun, AgentRuntime
+from app.models.agent import AgentRun, AgentRuntime, Conversation
 from app.models.badge import BadgeOp
 from app.models.drive import DriveFile, TaskAttachment, UploadSession
 from app.models.focus import FocusSession, FocusTimer
@@ -22,6 +22,7 @@ __all__ = [
     "Report",
     "AgentRun",
     "AgentRuntime",
+    "Conversation",
     "BadgeOp",
     "DriveFile",
     "TaskAttachment",

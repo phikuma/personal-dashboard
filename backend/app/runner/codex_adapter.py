@@ -111,9 +111,11 @@ class CodexAdapter:
     async def start_device_login(self) -> LoginHandle:
         return await self.codex.login_chatgpt_device_code()
 
-    async def _start_turn(self, thread, prompt: str, schema: dict, effort: str):
+    async def _start_turn(self, thread, prompt: str, schema: dict | None, effort: str):
         await self.codex._ensure_initialized()
-        params = {"effort": effort, "sandboxPolicy": SANDBOX_POLICY, "outputSchema": schema}
+        params = {"effort": effort, "sandboxPolicy": SANDBOX_POLICY}
+        if schema is not None:
+            params["outputSchema"] = schema
         started, subscription = await self.codex._client._start_turn(
             thread.id, prompt, params, for_handle=True
         )
@@ -124,20 +126,42 @@ class CodexAdapter:
         cwd: Path,
         instructions: str,
         prompt: str,
-        schema: dict,
+        schema: dict | None,
         on_event: Callable[[dict], None],
         should_cancel: Callable[[], bool],
         effort: str = "medium",
+        thread_id: str | None = None,
+        restart_prompt: str | None = None,
     ) -> TurnOutcome:
-        """Run one turn in a new read-only thread; its final answer follows `schema`."""
+        """Run one turn in a read-only thread; its final answer follows `schema` when given.
+
+        With `thread_id` the turn continues that thread (chat, §9.12). If it can't be resumed,
+        a new thread starts instead, with `restart_prompt` in place of `prompt`.
+        """
+        options = dict(
+            cwd=str(cwd),
+            sandbox=Sandbox.read_only,
+            approval_mode=ApprovalMode.deny_all,
+            developer_instructions=instructions,
+        )
 
         async def open_thread():
-            return await self.codex.thread_start(
-                cwd=str(cwd),
-                sandbox=Sandbox.read_only,
-                approval_mode=ApprovalMode.deny_all,
-                developer_instructions=instructions,
-            )
+            nonlocal prompt
+            if thread_id:
+                try:
+                    return await self.codex.thread_resume(thread_id, **options)
+                except TransportClosedError:
+                    raise
+                except Exception:
+                    on_event(
+                        {
+                            "ts": utcnow().isoformat(),
+                            "method": "runner/threadRestarted",
+                            "payload": {"previous": thread_id},
+                        }
+                    )
+                    prompt = restart_prompt or prompt
+            return await self.codex.thread_start(**options)
 
         thread = await self._retrying(open_thread)
         turn = await self._start_turn(thread, prompt, schema, effort)

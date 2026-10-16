@@ -6,6 +6,7 @@ import {
   ArrowUpLeftIcon,
   InboxIcon,
   ListIcon,
+  MessageCircleIcon,
   MoreHorizontalIcon,
   RepeatIcon,
   RotateCcwIcon,
@@ -150,6 +151,10 @@ function DetailBody({ task }: { task: Task }) {
                   >
                     <TimerIcon />
                     开始专注
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => navigate(`/chat?about=${task.id}`)}>
+                    <MessageCircleIcon />
+                    聊聊这条
                   </DropdownMenuItem>
                   {!task.parent_id && (
                     <DropdownMenuSub>

@@ -8,6 +8,7 @@ import {
   FolderIcon,
   FolderPlusIcon,
   HardDriveIcon,
+  MessageCircleIcon,
   HashIcon,
   InboxIcon,
   ListIcon,
@@ -130,6 +131,9 @@ export function AppSidebar() {
               </SidebarMenuItem>
               <SidebarMenuItem>
                 <NavItemLink item={{ to: "/files/drive", label: "云盘", icon: HardDriveIcon, prefix: "/files/" }} />
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <NavItemLink item={{ to: "/chat", label: "聊天", icon: MessageCircleIcon, prefix: "/chat/" }} />
               </SidebarMenuItem>
               <SidebarMenuItem>
                 <NavItemLink item={{ to: "/focus", label: "番茄专注", icon: TimerIcon }} />

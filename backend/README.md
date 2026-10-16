@@ -66,21 +66,24 @@ Tests inject a fake adapter and never touch Codex or your account.
 | Variable | Default |
 | --- | --- |
 | `PD_CODEX_HOME` | Unset; uses the SDK's normal Codex home |
-| `PD_AGENT_CONCURRENCY` | `1` |
+| `PD_AGENT_CONCURRENCY` | `1`; refine and library runs |
+| `PD_CHAT_CONCURRENCY` | `2`; chat runs have their own slots |
 | `PD_APP_URL` | `http://127.0.0.1:8000`; Codex reaches the todo MCP at `/mcp/` here |
 | `PD_AGENT_TURN_TIMEOUT` | `900` seconds per turn |
 
-The agent is read-only. Every run opens a new thread; each turn uses a read-only sandbox with
-network access and live web search, and its final answer follows an output schema. The runner,
-not the agent, writes results: refine results are applied to the task (empty fields filled,
-subtasks and an "—— Agent 补充" block appended, the rest kept as suggestions, all undoable).
+Every turn uses a read-only sandbox with network access and live web search. Background runs
+open a new thread each time and answer to an output schema; the runner, not the agent, writes
+their results: refine results are applied to the task (empty fields filled, subtasks and an
+"—— Agent 补充" block appended, the rest kept as suggestions, all undoable). Chat runs (§9.12)
+continue their conversation's thread, reply in plain Markdown that streams to the page, and
+change tasks themselves through the todo MCP's write tools.
 
 The runner `git init`s `data_dir/agent` (so Codex applies its root `AGENTS.md`), copies missing
-files from `deploy/agent-home`, uses `agent/tasks/<task-id>/` as each task's working directory
-and `agent/global/` for library-wide runs (the runner writes `wiki/` and `reports/`). It takes
+files from `deploy/agent-home`, uses `agent/tasks/<task-id>/` as each task's working directory,
+`agent/chat/` for chat and `agent/global/` for library-wide runs (the runner writes `wiki/` and `reports/`). It takes
 no snapshots. JSONL events are appended to `data_dir/runs/<run-id>.jsonl`.
 
-Run kinds: `refine`, and the library-wide `knowledge` and `report`. Older kinds (`triage`,
+Run kinds: `refine`, the library-wide `knowledge` and `report`, and `chat`. Older kinds (`triage`,
 `execute`, `followup`, `scheduled`, `deliver`) remain in history only. Endpoints, all under
 `/api/v1` with full schemas in `/openapi.json`:
 
@@ -94,15 +97,19 @@ Run kinds: `refine`, and the library-wide `knowledge` and `report`. Older kinds 
 | `GET /agent/status` | Heartbeat/online, auth/account, login details, queued/running counts |
 | `POST /agent/login` | Requests device login; 409 if authenticated or login already pending |
 | `POST /knowledge/refresh`, `POST /reports` | Queue library-wide runs (§9.11) |
+| `GET/POST /conversations`, `GET/PATCH/DELETE /conversations/{id}` | Chat conversations; creating one queues its first message (§9.12) |
+| `POST /conversations/{id}/messages` | Queue the next message; 409 while the previous one is answered |
 
-The unauthenticated `/mcp/` endpoint is read-only: `search_tasks`, `get_task`, `review`,
-`list_topics`, `get_topic`. The agent cannot create, change, complete or delete tasks.
+The unauthenticated `/mcp/` endpoint (reachable only on the server) reads with `search_tasks`,
+`get_task`, `review`, `list_topics`, `get_topic`, and writes with `create_task` and
+`update_task` (dates, status, tags; no deletes). Every thread sees the write tools; refine and
+library prompts forbid them, chat uses them. Lists excluded from the agent stay invisible.
 
 On auth loss, the runner pauses queued work as `waiting_auth`, alerts through Bark once per
 outage, and requeues it after successful authentication. The only other push is "总览已更新"
 after a manual knowledge refresh; refine never pushes. Device login stays in a background
 coroutine so heartbeats and running turns continue.
 
-Implementation details: SQLite partial unique indexes enforce one active run per task (and one
-active `knowledge` / `report` run), and claims use conditional updates. Prompt wording in
+Implementation details: SQLite partial unique indexes enforce one active run per task and per
+conversation (and one active `knowledge` / `report` run), and claims use conditional updates. Prompt wording in
 `app/runner/prompts.py` is product text; Ruff's line-length check is disabled only there.

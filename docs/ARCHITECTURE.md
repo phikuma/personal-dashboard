@@ -1,6 +1,6 @@
 # 架构设计
 
-> 状态：M1–M6 的功能均已完成，电子工牌接口（§8.10）也已就绪。之后 agent 收窄为只读：M5 的项目接力和 M4 的定时 agent 已撤掉（§9.10）。剩下 VPS 上线和只能在服务器上做的验证。实现中如有偏离，先改本文档再改代码。
+> 状态：M1–M6 的功能均已完成，电子工牌接口（§8.10）也已就绪。之后 agent 收窄：M5 的项目接力和 M4 的定时 agent 已撤掉（§9.10）。正在做网页聊天（M7，§9.12）。剩下只能在服务器上做的验证。实现中如有偏离，先改本文档再改代码。
 
 ## 1. 定位
 
@@ -8,9 +8,9 @@
 
 - **待办**：嘀嗒清单式的任务管理（清单、看板、子任务、日期、重复、提醒），以及番茄钟。
 - **云盘**：个人文件存储，可作为任务附件，agent 可读。
-- **Agent**：由 Codex 驱动，只读。单条任务可以让它「完善」：补细节、找关联任务、定优先级和截止日期，事情还是你自己做。另外是全库的知识层（总览、主题）和周报（§9.11）。
+- **Agent**：由 Codex 驱动。单条任务可以让它「完善」：补细节、找关联任务、定优先级和截止日期，事情还是你自己做。另外是全库的知识层（总览、主题）和周报（§9.11），以及网页上的聊天框：随口查东西、安排日程（§9.12）。
 
-事情由你自己推进，Codex 只负责读和整理：它给出结论，由 runner 写回待办。
+事情由你自己推进。后台运行（完善、总览、周报）只读，给出结论由 runner 写回；聊天是你逐句指挥的，可以直接改待办。
 
 ### 非目标
 
@@ -18,7 +18,7 @@
 - 离线使用与多端同步
 - 原生 App（手机上用 PWA）
 - 双向日历同步（CalDAV）。日历只做单向的 ICS 导出（§8.5）
-- 让 agent 自己推进事情：替你执行任务、定时执行、改文件。M4、M5 做过一版，已撤掉（§9.10），以后可能再考虑（§13）
+- 让 agent 自己推进事情：替你执行任务、定时执行、改文件。M4、M5 做过一版，已撤掉（§9.10），以后可能再考虑（§13）。聊天里改待办不算：每一步都是你说了它才做
 
 ### 初版原则
 
@@ -276,14 +276,17 @@ data/
 
 **focus_sessions**（专注记录）：`task_id?`、`mode`、`started_at`、`ended_at`、`focus_seconds`（扣除暂停）、`status`（`completed` / `abandoned`）。
 
+**conversations**（聊天会话，§9.12）：`title`、`task_id?`（从任务发起时记下，任务删除后置空）、`thread_id?`（对应的 Codex thread）。
+
 **agent_runs**
 
 | 字段 | 说明 |
 |---|---|
-| `task_id?` | 所属任务；全库 Agent 的运行为空（§9.11） |
-| `kind` | `refine`（§9.2），`knowledge` / `report`（§9.11）；旧的 `triage`、`execute`、`followup`、`scheduled`、`deliver` 只留在历史记录里（§9.10） |
+| `task_id?` | 所属任务；全库 Agent 和聊天的运行为空 |
+| `conversation_id?` | 聊天运行所属的会话（§9.12），删除会话时一起删 |
+| `kind` | `refine`（§9.2），`knowledge` / `report`（§9.11），`chat`（§9.12）；旧的 `triage`、`execute`、`followup`、`scheduled`、`deliver` 只留在历史记录里（§9.10） |
 | `status` | `queued` / `running` / `waiting_auth` / `succeeded` / `failed` / `cancelled` |
-| `message?` | 全库运行的类别：知识层是 `refresh` / `incremental`，周报是 `personal` / `work`；旧运行里是派活时附的话 |
+| `message?` | 聊天里你发的这条消息；全库运行的类别：知识层是 `refresh` / `incremental`，周报是 `personal` / `work`；旧运行里是派活时附的话 |
 | `prompt` | 发给 Codex 的完整输入 |
 | `result` | JSON：结构化结论（§9.3、§9.11） |
 | `occurrence?` | 周报对应那一周的周一，同类周报同一周只能有一个进行中的运行；旧的定时运行用它记对应的那一次 |
@@ -518,8 +521,8 @@ FoloToy AI Passport（ESP32-C3）做的电子工牌，通过 Wi-Fi 直连本应�
 ### 9.1 核心映射
 
 - 任务 ↔ 工作目录 `agent/tasks/<task-id>/`（运行时的 cwd）
-- **每次运行都新开一个 Codex thread**，不恢复旧 thread，也不建 Codex 项目。上一次完善的结论已经写进任务（描述里「—— Agent 补充」那一段），下次完善时随任务一起读到。
-- **agent 只读**：不改待办，也不写文件。它按 output schema 给出结论，由 runner 写回：完善写任务（§9.2），全库 Agent 写数据库和 `agent/global/`（§9.11）。
+- **后台运行每次都新开一个 Codex thread**，不恢复旧 thread，也不建 Codex 项目。上一次完善的结论已经写进任务（描述里「—— Agent 补充」那一段），下次完善时随任务一起读到。只有聊天会恢复 thread：一个会话一个 thread（§9.12）。
+- **沙箱一律只读**：agent 不写文件。后台运行也不改待办，按 output schema 给出结论，由 runner 写回：完善写任务（§9.2），全库 Agent 写数据库和 `agent/global/`（§9.11）。聊天通过 MCP 的写工具改待办（§9.6、§9.12）。
 
 ### 9.2 完善（`refine`）
 
@@ -542,6 +545,7 @@ FoloToy AI Passport（ESP32-C3）做的电子工牌，通过 Wi-Fi 直连本应�
 |---|---|---|---|
 | `refine` | 让 Agent 完善 | 新开 | 只读，可联网 |
 | `knowledge` / `report` | 刷新总览、每晚增量、生成周报（§9.11） | 每次调用新开 | 只读，可联网 |
+| `chat` | 聊天里发一条消息（§9.12） | 恢复会话的 thread | 只读，可联网；MCP 可写 |
 
 - 同一条任务同时只能有一个进行中（排队、运行、`waiting_auth`）的运行，重复发起返回 409。
 - 旧版的运行只留在历史记录里，可以查看，不能再发起：`triage`（M3 的分析）、`execute` / `followup`（交给 Agent、追问）、`scheduled`（定时 agent）、`deliver`（客户端交付）。见 §9.10。
@@ -576,6 +580,7 @@ runner 保存结果时，给 `related` 补上任务标题（找不到的丢掉�
 agent/                    git 仓库（只为让 AGENTS.md 生效）
 ├── AGENTS.md             长期指令：只读的工作守则、todo 工具和读文档的工具
 ├── tasks/<task-id>/      完善时的 cwd
+├── chat/                 聊天时的 cwd（§9.12）
 └── global/               全库 Agent 的工作区：wiki/、reports/，由 runner 写入（§9.11）
 ```
 
@@ -595,16 +600,21 @@ agent/                    git 仓库（只为让 AGENTS.md 生效）
 - 取消：排队中的直接取消；运行中的记下请求，runner 轮询到后中断 turn。
 - Bark 只在两种情况推送：Codex 登录失效（§9.8），以及手动「刷新总览」跑完（§9.11）。
 
-并发默认为 1，可配置。runner 只保持**一个** `AsyncCodex` 实例（也就是一个 app-server），并发运行是这个实例里的多个 thread。
+以上是后台运行（完善、全库 Agent）。聊天的流程见 §9.12：恢复会话的 thread、不用 schema、回复流式写进事件文件。
+
+后台运行的并发默认为 1（`PD_AGENT_CONCURRENCY`），聊天另有自己的名额（`PD_CHAT_CONCURRENCY`，默认 2），两边互不占用。runner 只保持**一个** `AsyncCodex` 实例（也就是一个 app-server），并发运行是这个实例里的多个 thread。
 
 ### 9.6 todo MCP 工具
 
-挂在 app 的 `/mcp`，**全部只读**：
+挂在 app 的 `/mcp`，只在本机访问：
 
-- `search_tasks(query, filters)`、`get_task(id)`：查询，用于去重和了解上下文。`search_tasks` 可以按状态、完成时间、清单筛选
-- `review(start, end)`、`list_topics`、`get_topic(id)`：回顾数据和主题（§9.11）
+- 读：`search_tasks(query, filters)`、`get_task(id)`：查询，用于去重和了解上下文。`search_tasks` 可以按状态、完成时间、清单筛选
+- 读：`review(start, end)`、`list_topics`、`get_topic(id)`：回顾数据和主题（§9.11）
+- 写（给聊天用，§9.12）：`create_task(title, …)`：可以指定清单名、父任务、全天的 `due_date` 或带时区偏移的 `due_at`、优先级、标签名；`update_task(task_id, …)`：改标题、描述、日期（也可以清空）、优先级、标签，以及状态（完成、放弃、重新打开；重复任务完成时照常顺延）。不能删除任务。
 
-agent 不能建任务、改任务，更不能完成或删除任务：完善的结果由 runner 写回。M5 的 `create_task`、`update_task`、`deliver` 已去掉（§9.10）。
+「不纳入」的清单（§9.11）对所有工具都不可见，也不能在里面建任务。
+
+MCP server 在 app-server 启动时注册，所有 thread 都看得到写工具（§9.7）。完善和全库 Agent 靠提示词约束「不要调用 create_task、update_task」，结果仍由 runner 写回。M5 的 `deliver` 已去掉（§9.10）。
 
 云盘不走 MCP：Codex 沙箱不限制读，提示词里给出云盘根目录和任务附件的绝对路径，agent 直接读；`get_task` 也返回附件路径。agent 写不了任何文件（只读沙箱）。
 
@@ -719,10 +729,26 @@ M4、M5 让 agent 自己推进事情：
   - 所以采用上面「召回加核验」两步。
 - **成本**：全量处理一次约 37 次 Codex 调用、96 万 token，用时约 45 分钟。
 
+### 9.12 聊天（M7）
+
+网页上的聊天框：随口查东西、问待办、安排日程。网络受限时也能用：浏览器只连 dashboard，请求由 VPS 转给 OpenAI，不需要能打开 chatgpt.com，也不用装客户端。
+
+- **入口**：侧栏「聊天」，路由 `/chat`、`/chat/:id`。宽屏左边会话列表、右边对话；手机上单栏。任务详情菜单里「聊聊这条」：新开一个会话，第一条消息带上这条任务的内容。
+- **会话 ↔ Codex thread**：第一条消息新开 thread，之后每条消息恢复同一个 thread，上下文连续。thread 恢复失败时新开一个，并把这个会话最近几轮的问答附在消息前面。
+- **每条消息一次 `chat` 运行**：沿用运行队列、取消、`waiting_auth` 和 SSE。同一个会话同时只能有一条在跑。聊天有自己的并发名额（`PD_CHAT_CONCURRENCY`，默认 2），不和完善、总览抢：全量刷新总览要跑 45 分钟。
+- **权限**：沙箱只读、可联网（网页搜索、命令联网）；云盘直接读文件；待办通过 MCP 读写（§9.6），不能删除。写操作不逐条确认：你在对话里说了，它就做；这一轮建了、改了哪些任务，列在回复下面，点开就是那条任务。
+- **提示词**：developer instructions 说明身份、时区和怎么用 todo 工具（日期按你的时区换算；建任务前先查有没有重复；拿不准的先问）。每条消息前加上当前时间。回复是普通 Markdown，不套 schema。
+- **流式输出**：聊天运行把 `item/agentMessage/delta` 也写进事件文件，前端边收边显示；工具调用（查任务、建任务、网页搜索）显示成一行状态。
+- **结果**：`{"text": "回复全文", "actions": [{"tool": "create_task", "task_id": "…", "title": "…", "error": null}]}`，`actions` 由 runner 从这一轮的写工具调用里整理。
+- 不发 Bark；不计入回顾里的 Agent 次数（回顾只算挂在任务上的运行）。
+- 会话可以改名、删除；删除时连同它的运行一起删。
+
+接口（`/api/v1`）：`GET /conversations`、`POST /conversations`（第一条消息，可带 `task_id`）、`GET /conversations/{id}`（会话和每一轮）、`POST /conversations/{id}/messages`、`PATCH /conversations/{id}`（改名）、`DELETE /conversations/{id}`。流式输出和取消沿用 `/agent/runs/{id}/events`、`/agent/runs/{id}/cancel`。
+
 ## 10. API 约定
 
 - 对外接口：`/api/v1/*`，JSON；错误沿用 FastAPI 默认的 `{"detail": ...}`。
-- MCP：`/mcp`，只读（§9.6）。
+- MCP：`/mcp`，只在本机访问，聊天用到它的写工具（§9.6）。
 - 日历订阅：`/ics/{token}.ics`，公开访问，不经过 Access（§8.5）。
 - 电子工牌：`/api/v1/badge/*`，走 Access 的 service token（§8.10）。
 - SSE：`GET /api/v1/agent/runs/{id}/events`，15 秒心跳。
@@ -807,13 +833,22 @@ M4、M5 让 agent 自己推进事情：
 - [x] 每个 turn 都是只读沙箱加联网，每次新开 thread；去掉 git 快照、`pd-codex` 和桥接
 - [x] 迁移 `c3d8f0a6e5b1`：取消进行中的执行类运行，负责人改回 `me`，删掉不再用的列
 - [x] 前端去掉「交给 Agent…」、定时执行、Agent 看板、执行结果卡片和日历订阅的负责人筛选；`@agent` 一律是完善
-- [ ] 服务器上停用 `pd-codex`、替换 `data/agent/AGENTS.md`（部署手册「停用 pd-codex」）
+- [x] 服务器上停用 `pd-codex`、替换 `data/agent/AGENTS.md`（部署手册「停用 pd-codex」）
+
+### M7：聊天（§9.12）
+
+- [x] MCP 写工具：`create_task`、`update_task`（含日期、状态）；完善和全库 Agent 的提示词禁止调用
+- [x] `conversations` 表、`chat` 运行、恢复 thread、聊天的独立并发名额、流式事件
+- [x] 聊天页面：会话列表、流式回复、工具状态、本轮改动的任务；任务详情「聊聊这条」
+- [ ] 服务器上用真实 Codex 验证：多轮上下文、网页搜索、建任务和改日期
+- [ ] 服务器上替换 `data/agent/AGENTS.md`（加了聊天的说明）
 
 ## 12. 后续加固（初版不做）
 
 - **专用 `agent` 系统用户**：Codex 沙箱不限制读，要靠 Unix 权限挡住 `app.db`、含 Bark key 的配置文件、cloudflared 凭据。
 - **app 校验 Access JWT**（`Cf-Access-Jwt-Assertion`）：cloudflared 和 agent 都从本机访问 app，只有 JWT 能区分两者。
-- **`/mcp` 加 token**。
+- **`/mcp` 加 token**。它现在带写工具，靠「只在本机访问」保护；以后要给本地的 Codex、Claude Code 用，得先加鉴权（OAuth）。
+- **按 thread 限制 MCP 写工具**：现在完善和全库 Agent 只靠提示词不去调用写工具。
 - **runner 不直接访问数据库**：改为通过 app 的内部接口领任务、回传事件，配合专用用户使用。
 - **systemd 加固选项**：`ProtectSystem`、`ProtectHome`、`ReadWritePaths` 等。
 - **收紧联网范围**：agent 只读，但读得到云盘和任务，命令又能联网。用 Codex 的网络策略按域名放行，防止它被网页内容诱导，把这些内容发出去。

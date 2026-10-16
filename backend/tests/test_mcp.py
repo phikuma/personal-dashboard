@@ -27,15 +27,57 @@ def test_todo_tools(api, factory):
         tools.get_task(task["id"])
 
 
-def test_tools_are_read_only(factory):
+def test_tools(factory):
     listed = asyncio.run(create_mcp(factory).list_tools())
     assert {tool.name for tool in listed} == {
         "search_tasks",
         "get_task",
+        "create_task",
+        "update_task",
         "review",
         "list_topics",
         "get_topic",
     }
+
+
+def test_write_tools(api, factory):
+    tools = TodoTools(factory)
+    work = api.post("/lists", name="工作")
+    hidden = api.post("/lists", name="私事", knowledge_scope="excluded")
+    created = tools.create_task(
+        "写周报", list_name="工作", due_date="2026-10-20", priority=3, tag_names=["周报"]
+    )
+    assert (created["list"], created["due"], created["tags"]) == ("工作", "2026-10-20", ["周报"])
+    child = tools.create_task("收集数据", parent_id=created["id"])
+    assert child["list_id"] == work["id"] and child["parent_id"] == created["id"]
+    timed = tools.create_task("开会", due_at="2026-10-20T15:00:00+08:00")
+    assert timed["list"] == "收集箱"
+    assert (timed["is_all_day"], timed["due_at"]) == (False, "2026-10-20T07:00:00Z")
+    assert timed["timezone"] == api.get("/settings")["timezone"]
+    for bad in (
+        dict(list_name="私事"),
+        dict(list_name="没有"),
+        dict(due_at="2026-10-20T15:00:00"),
+        dict(due_date="2026-10-20", due_at="2026-10-20T15:00:00+08:00"),
+    ):
+        with pytest.raises(ValueError):
+            tools.create_task("x", **bad)
+    secret = api.task("秘密", list_id=hidden["id"])
+    with pytest.raises(HTTPException):
+        tools.create_task("x", parent_id=secret["id"])
+    with pytest.raises(HTTPException):
+        tools.update_task(secret["id"], title="改")
+
+    moved = tools.update_task(timed["id"], due_date="2026-10-21", title="周会")
+    assert (moved["title"], moved["is_all_day"], moved["due_date"]) == ("周会", True, "2026-10-21")
+    assert moved["due_at"] is None
+    cleared = tools.update_task(timed["id"], clear_dates=True, tag_names=[])
+    assert cleared["due_date"] is None and cleared["tags"] == []
+    assert tools.update_task(timed["id"], status="done")["status"] == "done"
+    assert tools.update_task(timed["id"], status="open")["status"] == "open"
+    repeating = api.task("日报", due_date="2099-10-14", repeat_rule="FREQ=DAILY")
+    after = tools.update_task(repeating["id"], status="done")
+    assert (after["status"], after["due_date"]) == ("open", "2099-10-15")
 
 
 def test_mcp_mount(client):

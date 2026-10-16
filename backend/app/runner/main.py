@@ -5,17 +5,25 @@ import time
 from contextlib import suppress
 from zoneinfo import ZoneInfo
 
+from fastapi import HTTPException
 from sqlalchemy import select, update
 from sqlalchemy.orm import sessionmaker
 
 from app.core.config import config
 from app.core.db import make_engine
 from app.core.types import utcnow
-from app.models import AgentRun, Settings, Tag, Task, TaskList
+from app.models import AgentRun, Conversation, Settings, Tag, Task, TaskList
 from app.runner.codex_adapter import CodexAdapter, TurnOutcome
-from app.runner.prompts import REFINE_INSTRUCTIONS, REFINE_SCHEMA, refine_prompt
+from app.runner.prompts import (
+    CHAT_INSTRUCTIONS,
+    REFINE_INSTRUCTIONS,
+    REFINE_SCHEMA,
+    chat_prompt,
+    refine_prompt,
+    task_brief,
+)
 from app.runner.workspace import ensure_home
-from app.schemas.agent import KnowledgeResult, RefineOutput, ReportResult
+from app.schemas.agent import ChatAction, ChatResult, KnowledgeResult, RefineOutput, ReportResult
 from app.services import bark, drive, knowledge
 from app.services.agent import apply_refine, runtime
 
@@ -27,7 +35,9 @@ class Runner:
         self.factory, self.config = session_factory, config
         self.adapter = adapter if adapter is not None else CodexAdapter(config)
         self.home = config.data_dir / "agent"
+        # Background runs and chat runs fill separate slots (§9.12).
         self.active = {}
+        self.chats = {}
         self.login = None
         self.checked_at = 0
 
@@ -45,7 +55,11 @@ class Runner:
         await self.check_auth()
 
     async def close(self):
-        pending = [*self.active.values(), *([self.login] if self.login else [])]
+        pending = [
+            *self.active.values(),
+            *self.chats.values(),
+            *([self.login] if self.login else []),
+        ]
         for task in pending:
             task.cancel()
         await asyncio.gather(*pending, return_exceptions=True)
@@ -141,7 +155,7 @@ class Runner:
                 raise
             logger.exception("Codex device login failed")
 
-    def claim(self):
+    def claim(self, chat=False):
         with self.factory() as db:
             if runtime(db).auth_state != "ok":
                 db.commit()
@@ -149,7 +163,10 @@ class Runner:
             ids = list(
                 db.scalars(
                     select(AgentRun.id)
-                    .where(AgentRun.status == "queued")
+                    .where(
+                        AgentRun.status == "queued",
+                        (AgentRun.kind == "chat") if chat else (AgentRun.kind != "chat"),
+                    )
                     .order_by(AgentRun.created_at, AgentRun.id)
                 )
             )
@@ -176,10 +193,11 @@ class Runner:
                     .values(status="waiting_auth")
                 )
             db.commit()
-        for task in self.active.values():
+        for task in [*self.active.values(), *self.chats.values()]:
             if task.done() and not task.cancelled() and (error := task.exception()):
                 logger.error("Agent run could not save its outcome", exc_info=error)
         self.active = {id: task for id, task in self.active.items() if not task.done()}
+        self.chats = {id: task for id, task in self.chats.items() if not task.done()}
         if self.login and self.login.done():
             self.login = None
         if requested and self.login is None:
@@ -187,11 +205,15 @@ class Runner:
         if self.login is None and time.monotonic() - self.checked_at >= 300:
             await self.check_auth()
         if self.login is None:
-            for _ in range(self.config.agent_concurrency - len(self.active)):
-                id = self.claim()
-                if id is None:
-                    break
-                self.active[id] = asyncio.create_task(self.execute(id))
+            for pool, limit, chat in (
+                (self.active, self.config.agent_concurrency, False),
+                (self.chats, self.config.chat_concurrency, True),
+            ):
+                for _ in range(limit - len(pool)):
+                    id = self.claim(chat)
+                    if id is None:
+                        break
+                    pool[id] = asyncio.create_task(self.execute(id))
 
     def prepare(self, id):
         """Build a refine run's prompt; returns the task id and the prompt."""
@@ -241,6 +263,9 @@ class Runner:
         if kind in ("knowledge", "report"):
             await self.execute_library(id)
             return
+        if kind == "chat":
+            await self.execute_chat(id)
+            return
         interrupted = False
         try:
             task_id, prompt = self.prepare(id)
@@ -251,7 +276,7 @@ class Runner:
 
                 def event(data):
                     # Token deltas are hundreds of lines per run and nothing reads them.
-                    if data["method"].endswith("/delta"):
+                    if is_delta(data["method"]):
                         return
                     file.write(json.dumps(data, ensure_ascii=False) + "\n")
                     file.flush()
@@ -279,6 +304,89 @@ class Runner:
         if interrupted:
             raise asyncio.CancelledError
 
+    def prepare_chat(self, id):
+        """A chat message's prompt, the prompt to use if its thread is lost, and the thread."""
+        with self.factory() as db:
+            run = db.get(AgentRun, id)
+            conversation = db.get(Conversation, run.conversation_id)
+            zone = db.get(Settings, 1).timezone
+            context = dict(now_local=utcnow().astimezone(ZoneInfo(zone)), timezone=zone)
+            earlier = list(
+                db.scalars(
+                    select(AgentRun)
+                    .where(
+                        AgentRun.conversation_id == conversation.id,
+                        AgentRun.id != run.id,
+                        AgentRun.status == "succeeded",
+                    )
+                    .order_by(AgentRun.created_at.desc(), AgentRun.id.desc())
+                    .limit(6)
+                )
+            )
+            history = [(r.message, r.result["text"][:1500]) for r in reversed(earlier)]
+            task_lines = None
+            if conversation.task_id and not earlier:
+                with suppress(HTTPException):
+                    task = knowledge.visible_task(db, conversation.task_id)
+                    task_lines = task_brief(
+                        task,
+                        list_name=db.get(TaskList, task.list_id).name,
+                        task_tags=[tag.name for tag in task.tags],
+                        attachments=drive.attachment_paths(db, task.id, self.config),
+                    )
+            run.prompt = chat_prompt(run.message, task_lines=task_lines, **context)
+            restart = chat_prompt(run.message, history=history, **context)
+            db.commit()
+            return run.prompt, restart, conversation.thread_id
+
+    async def execute_chat(self, id):
+        interrupted, actions = False, []
+        try:
+            prompt, restart, thread_id = self.prepare_chat(id)
+            cwd = self.home / "chat"
+            cwd.mkdir(parents=True, exist_ok=True)
+            path = self.config.data_dir / "runs" / f"{id}.jsonl"
+            with path.open("a", encoding="utf-8") as file:
+
+                def event(data):
+                    # The reply streams to the page; other deltas are noise.
+                    method = data["method"]
+                    if is_delta(method) and method != "item/agentMessage/delta":
+                        return
+                    if method == "item/completed":
+                        action = chat_action(data["payload"].get("item") or {})
+                        if action:
+                            actions.append(action)
+                    file.write(json.dumps(data, ensure_ascii=False) + "\n")
+                    file.flush()
+
+                outcome = await asyncio.wait_for(
+                    self.adapter.run_turn(
+                        cwd=cwd,
+                        instructions=CHAT_INSTRUCTIONS.format(
+                            drive_root=(self.config.data_dir / "drive").resolve()
+                        ),
+                        prompt=prompt,
+                        schema=None,
+                        on_event=event,
+                        should_cancel=lambda: self.cancelled(id),
+                        thread_id=thread_id,
+                        restart_prompt=restart,
+                    ),
+                    self.config.agent_turn_timeout,
+                )
+        except TimeoutError:
+            outcome = TurnOutcome(None, "failed", error="超时")
+        except asyncio.CancelledError:
+            interrupted = True
+            outcome = TurnOutcome(None, "interrupted")
+        except Exception as exc:
+            logger.exception("Chat run %s failed", id)
+            outcome = TurnOutcome(None, "failed", error=str(exc))
+        await self.finish(id, outcome, actions)
+        if interrupted:
+            raise asyncio.CancelledError
+
     async def execute_library(self, id):
         from app.runner.library import LibraryRun, TurnStopped
 
@@ -289,7 +397,7 @@ class Runner:
             with path.open("a", encoding="utf-8") as file:
 
                 def event(data):
-                    if not data["method"].endswith("/delta"):
+                    if not is_delta(data["method"]):
                         file.write(json.dumps(data, ensure_ascii=False) + "\n")
                         file.flush()
 
@@ -331,14 +439,25 @@ class Runner:
         today = utcnow().astimezone(ZoneInfo(db.get(Settings, 1).timezone)).date()
         return apply_refine(db, task, output, block, today)
 
-    async def finish(self, id, outcome):
+    async def finish(self, id, outcome, actions=()):
         result = None
         with self.factory() as db:
             run = db.get(AgentRun, id)
             if run is None or run.status != "running":
                 return
             kind = run.kind
-            if outcome.status == "completed":
+            if kind == "chat":
+                text = outcome.final_text.strip()
+                if outcome.status == "completed" and not text:
+                    outcome.status, outcome.error = "failed", "没有回复"
+                # A cut-off turn keeps its partial reply and what it already did to the tasks.
+                if text or actions:
+                    result = ChatResult(text=text, actions=list(actions))
+                conversation = db.get(Conversation, run.conversation_id)
+                if outcome.thread_id:
+                    conversation.thread_id = outcome.thread_id
+                conversation.updated_at = utcnow()
+            elif outcome.status == "completed":
                 try:
                     schema = {
                         "refine": RefineOutput,
@@ -362,6 +481,8 @@ class Runner:
                 run.status = "cancelled"
             elif outcome.status == "unauthorized":
                 run.status, run.error, run.finished_at = "waiting_auth", outcome.error, None
+            elif kind == "chat" and outcome.status != "completed":
+                run.status, run.error = "failed", outcome.error or "回复失败"
             elif result is not None:
                 run.status, run.result, run.error = (
                     "succeeded",
@@ -373,6 +494,8 @@ class Runner:
                     "failed",
                     outcome.error or ("完善失败" if kind == "refine" else "运行失败"),
                 )
+            if kind == "chat" and result is not None:
+                run.result = result.model_dump(mode="json")
             status, message = run.status, run.message
             db.commit()
         # Refine results show on the task the user asked about; no push for them.
@@ -401,3 +524,29 @@ async def main():
         await Runner(sessionmaker(engine, expire_on_commit=False), config).run()
     finally:
         engine.dispose()
+
+
+def is_delta(method):
+    """Streaming increments: `item/agentMessage/delta`, `item/reasoning/textDelta`, …"""
+    return method.lower().endswith("delta")
+
+
+def chat_action(item):
+    """A task the chat created or changed, from a finished todo MCP call."""
+    if item.get("type") != "mcpToolCall" or item.get("tool") not in ("create_task", "update_task"):
+        return None
+    if item.get("server") != "todo":
+        return None
+    task_id = title = None
+    for part in (item.get("result") or {}).get("content") or []:
+        with suppress(ValueError, TypeError):
+            task = json.loads(part.get("text") or "")
+            task_id, title = task.get("id"), task.get("title")
+            break
+    error = item.get("error")
+    return ChatAction(
+        tool=item["tool"],
+        task_id=task_id,
+        title=title,
+        error=(error.get("message") if isinstance(error, dict) else error) if error else None,
+    )

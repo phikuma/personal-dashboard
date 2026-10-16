@@ -94,6 +94,24 @@ class ExecuteResult(Output):
     delivered: list[str] = []
 
 
+class ChatAction(Output):
+    """A task the chat created or changed through the todo MCP during one turn."""
+
+    model_config = ConfigDict(extra="forbid")
+    tool: Literal["create_task", "update_task"]
+    task_id: str | None
+    title: str | None
+    error: str | None
+
+
+class ChatResult(Output):
+    """A chat reply (§9.12): plain Markdown, plus what it did to the tasks."""
+
+    model_config = ConfigDict(extra="forbid")
+    text: str
+    actions: list[ChatAction]
+
+
 class KnowledgeResult(Output):
     model_config = ConfigDict(extra="forbid")
     summary: str
@@ -116,15 +134,32 @@ class KnowledgeProgress(Output):
 
 
 class AgentRunOut(EntityOut):
-    # Library-wide runs (`knowledge`, `report`) have no task.
+    # Library-wide runs (`knowledge`, `report`) and chat runs have no task.
     task_id: str | None
     task_title: str | None
+    conversation_id: str | None
     kind: Literal[
-        "refine", "triage", "execute", "followup", "scheduled", "deliver", "knowledge", "report"
+        "refine",
+        "triage",
+        "execute",
+        "followup",
+        "scheduled",
+        "deliver",
+        "knowledge",
+        "report",
+        "chat",
     ]
     status: RunStatus
     prompt: str
-    result: RefineResult | TriageResult | ExecuteResult | KnowledgeResult | ReportResult | None
+    result: (
+        RefineResult
+        | TriageResult
+        | ExecuteResult
+        | KnowledgeResult
+        | ReportResult
+        | ChatResult
+        | None
+    )
     progress: KnowledgeProgress | None = None
     message: str | None
     occurrence: str | None

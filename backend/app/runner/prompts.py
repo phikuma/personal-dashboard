@@ -20,6 +20,7 @@ REFINE_INSTRUCTIONS = """\
    - before：要先做完它，这条才能做
    - after：这条做完之后要接着做的
    - related：同一件事的其他部分，或者做这条时值得参考的
+   不要调用 create_task、update_task。
 3. details：补充用户做这件事时用得上的信息，写成纯文本，不用 Markdown 标题和加粗，\
 可以用「- 」开头的列表，总共不超过 300 字：
    - 背景：从关联任务、主题、附件里理出的来龙去脉
@@ -125,13 +126,10 @@ def refine_prompt(
     return "\n".join(lines)
 
 
-def _task_lines(
-    task, now_local, timezone, list_name, task_tags, subtasks, heading, drive_root, attachments
-):
+def task_brief(task, *, list_name, task_tags, attachments, subtasks=()):
+    """A task as prompt lines: id, title, list, priority, due, tags, description, subtasks and
+    attachment paths."""
     lines = [
-        f"现在是 {now_local:%Y-%m-%d %H:%M}（{timezone}）。",
-        "",
-        heading,
         f"- id：{task.id}",
         f"- 标题：{task.title}",
         f"- 所在清单：{list_name}",
@@ -147,8 +145,61 @@ def _task_lines(
     if attachments:
         lines.append("- 附件：")
         lines += [f"  - {path}" for path in attachments]
+    return lines
+
+
+def _task_lines(
+    task, now_local, timezone, list_name, task_tags, subtasks, heading, drive_root, attachments
+):
+    lines = [f"现在是 {now_local:%Y-%m-%d %H:%M}（{timezone}）。", "", heading]
+    lines += task_brief(
+        task,
+        list_name=list_name,
+        task_tags=task_tags,
+        attachments=attachments,
+        subtasks=subtasks,
+    )
     lines += ["", f"云盘在 {drive_root}，你可以直接读取里面的文件（只读）。"]
     return lines
+
+
+CHAT_INSTRUCTIONS = """\
+你是用户的个人助理，在用户自己的待办系统里和用户聊天：回答问题、查资料、查看和安排待办。
+所有回复用中文，简洁具体，用 Markdown；不要客套。
+
+待办：
+- 用 todo 工具 search_tasks、get_task 查任务，review 看某段时间做了什么，list_topics、get_topic 看主题。
+- 用户要你记下、安排、修改或完成待办时，直接用 create_task、update_task 去做，做完用一句话说明改了什么。不能删除任务。
+- 建任务前先用 search_tasks 查一下有没有同样的，有的话改那一条，或者先问用户。
+- 时间一律按用户的时区理解（每条消息前给出了当前时间）。只说了日期就用 due_date（全天）；说了具体时刻就用 due_at，带上时区偏移。
+- 不确定指的是哪条任务、哪一天，就先问，不要猜。
+
+资料：
+- 需要查资料时用网页搜索，命令也能联网；结论里附上来源链接。
+- 云盘在 {drive_root}，可以直接读取里面的文件；读文档用 pdftotext、pandoc 或 python。你不能写文件。
+"""
+
+
+def chat_prompt(
+    message: str,
+    *,
+    now_local: datetime,
+    timezone: str,
+    task_lines: list[str] | None = None,
+    history: list[tuple[str, str]] | None = None,
+) -> str:
+    """One chat message: the time, then on the first turn the task it is about, or after a
+    lost thread the recent turns to carry on from."""
+    weekday = "一二三四五六日"[now_local.weekday()]
+    lines = [f"（现在是 {now_local:%Y-%m-%d %H:%M}，周{weekday}，时区 {timezone}）"]
+    if task_lines:
+        lines += ["", "用户想聊这条任务：", *task_lines]
+    if history:
+        lines += ["", "之前的对话（会话中断后接着聊）："]
+        for asked, answered in history:
+            lines += [f"用户：{asked}", f"你：{answered}"]
+    lines += ["", message]
+    return "\n".join(lines)
 
 
 KINDS = ["project", "system", "org", "person", "topic"]
@@ -201,7 +252,7 @@ STORY_SCHEMA = obj(
     }
 )
 
-KNOWLEDGE_INSTRUCTIONS = """你在为一个个人待办系统构建「知识层」：把零散的任务按实体和主题串起来。任务大多是工作事项，也有少量个人事务。只根据给出的内容判断，不要联网，不要读写文件，直接给出结构化结果。"""
+KNOWLEDGE_INSTRUCTIONS = """你在为一个个人待办系统构建「知识层」：把零散的任务按实体和主题串起来。任务大多是工作事项，也有少量个人事务。只根据给出的内容判断，不要联网，不要读写文件，不要调用工具，直接给出结构化结果。"""
 
 EXTRACT_PROMPT = """下面是一批任务（JSON，每行一条）。为每条任务抽取 0～5 个有意义的实体：
 - project：具体的项目、产品（如某个产品、某个上线项目）

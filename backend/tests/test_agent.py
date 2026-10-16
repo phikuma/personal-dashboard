@@ -128,5 +128,6 @@ def test_result_union_openapi(client):
         {"$ref": "#/components/schemas/ExecuteResult"},
         {"$ref": "#/components/schemas/KnowledgeResult"},
         {"$ref": "#/components/schemas/ReportResult"},
+        {"$ref": "#/components/schemas/ChatResult"},
         {"type": "null"},
     ]

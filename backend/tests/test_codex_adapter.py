@@ -228,3 +228,45 @@ def test_restarts_app_server_after_transport_closed(monkeypatch, tmp_path):
     adapter = codex_adapter.CodexAdapter(Config(data_dir=tmp_path))
     assert asyncio.run(adapter.account()) == ("waiting_auth", None)
     assert len(instances) == 2
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_resume_or_restart_without_schema(config, monkeypatch, fail):
+    monkeypatch.setattr(module, "AsyncCodex", FakeCodex)
+    adapter = module.CodexAdapter(config)
+    sdk = adapter.codex
+    sdk.turn_handle.events = [
+        notification("turn/completed", {"turn": {"status": "completed", "error": None}})
+    ]
+
+    async def resume(thread_id, **kwargs):
+        sdk.resumed = (thread_id, kwargs)
+        if fail:
+            raise RuntimeError("thread not found")
+        return SimpleNamespace(id=thread_id)
+
+    sdk.thread_resume = resume
+    events = []
+    outcome = asyncio.run(
+        adapter.run_turn(
+            config.data_dir,
+            "chat",
+            "next message",
+            None,
+            events.append,
+            lambda: False,
+            thread_id="thread-old",
+            restart_prompt="history + next message",
+        )
+    )
+    assert sdk.resumed[0] == "thread-old"
+    assert sdk.resumed[1]["sandbox"] == module.Sandbox.read_only
+    thread, prompt, params = sdk.turn_args
+    assert "outputSchema" not in params
+    restarted = [e for e in events if e["method"] == "runner/threadRestarted"]
+    if fail:
+        assert (thread, prompt) == ("thread-123", "history + next message")
+        assert restarted[0]["payload"] == {"previous": "thread-old"}
+    else:
+        assert (thread, prompt) == ("thread-old", "next message") and not restarted
+    assert outcome.thread_id == thread

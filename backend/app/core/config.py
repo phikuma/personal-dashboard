@@ -14,6 +14,8 @@ class Config(BaseSettings):
 
     codex_home: Path | None = None
     agent_concurrency: int = Field(1, ge=1)
+    # Chat runs have their own slots, so a long knowledge refresh doesn't hold them up (§9.12).
+    chat_concurrency: int = Field(2, ge=1)
     app_url: str = "http://127.0.0.1:8000"
     agent_turn_timeout: int = Field(900, ge=1)
 

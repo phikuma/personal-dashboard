@@ -26,9 +26,15 @@ class AgentRun(Entity, Base):
             unique=True,
             sqlite_where=text("kind = 'report' AND status IN ('queued','running','waiting_auth')"),
         ),
+        Index(
+            "uq_agent_runs_active_conversation",
+            "conversation_id",
+            unique=True,
+            sqlite_where=text("status IN ('queued', 'running', 'waiting_auth')"),
+        ),
         CheckConstraint(
             "kind IN ('refine', 'triage', 'execute', 'followup', 'scheduled', 'deliver', "
-            "'knowledge', 'report')"
+            "'knowledge', 'report', 'chat')"
         ),
         CheckConstraint(
             "status IN ('queued', 'running', 'waiting_auth', 'succeeded', 'failed', 'cancelled')"
@@ -51,6 +57,9 @@ class AgentRun(Entity, Base):
     task_id: Mapped[str | None] = mapped_column(
         ForeignKey("tasks.id", ondelete="CASCADE"), index=True
     )
+    conversation_id: Mapped[str | None] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
     kind: Mapped[str] = mapped_column(default="refine")
     status: Mapped[str] = mapped_column(default="queued")
     prompt: Mapped[str] = mapped_column(Text, default="")
@@ -63,6 +72,15 @@ class AgentRun(Entity, Base):
     cancel_requested: Mapped[bool] = mapped_column(default=False)
     started_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+
+
+class Conversation(Entity, Base):
+    """A chat on the web page; each message is a `chat` run on its Codex thread (§9.12)."""
+
+    __tablename__ = "conversations"
+    title: Mapped[str]
+    task_id: Mapped[str | None] = mapped_column(ForeignKey("tasks.id", ondelete="SET NULL"))
+    thread_id: Mapped[str | None]
 
 
 class AgentRuntime(Timestamps, Base):
