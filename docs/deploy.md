@@ -91,7 +91,7 @@ sudo chmod 440 /etc/sudoers.d/pd-deploy
 sudo -iu pd /srv/pd/deploy/deploy.sh
 ```
 
-脚本会依次拉代码、装后端依赖、跑数据库迁移、构建前端、重启服务，最后检查服务是否起来。看到 `==> up: ...` 就说明成功了。
+脚本会依次拉代码、装后端依赖、跑数据库迁移、构建前端、给 agent 装文档工具、重启服务，最后检查服务是否起来。看到 `==> up: ...` 就说明成功了。
 
 本机验证：`curl http://127.0.0.1:8000/api/v1/lists` 应该返回一个只有「收集箱」的列表。
 
@@ -116,6 +116,12 @@ sudo -iu pd /srv/pd/deploy/deploy.sh
 - 策略：Action 选 **Bypass**，Include → Everyone。
 
 链接里的 token 是唯一的防护，泄露了就在设置页「重新生成链接」。验证：`curl -I https://todo.example.com/ics/<token>.ics` 应该返回 200 和 `text/calendar`，而不是跳转到登录页。
+
+**电子工牌用 service token**（用工牌时才需要，ARCHITECTURE.md §8.10）：工牌也没法完成邮箱登录。
+
+- Zero Trust → Access → Service Auth → 新建一个 service token，记下 Client ID 和 Client Secret，写进工牌的配置。
+- 新建一个 Application，路径填 `todo.example.com/api/v1/badge/`，策略 Action 选 **Service Auth**，Include → Service Token → 刚才那个。
+- 验证：`curl -H "CF-Access-Client-Id: <id>" -H "CF-Access-Client-Secret: <secret>" https://todo.example.com/api/v1/badge/snapshot` 应该返回 JSON。
 
 ## 6. Bark 提醒
 
@@ -147,8 +153,9 @@ Codex 程序随后端依赖安装，不需要另外安装 Codex CLI。`pd-codex`
 服务器上（一次）：
 
 ```sh
-# runner 改为连接共用的 Codex 进程
-echo 'PD_CODEX_DAEMON=true' | sudo tee -a /etc/pd/app.env
+# runner 改为连接共用的 Codex 进程。从 app.env.example 新建的 app.env 里已经有
+# PD_CODEX_DAEMON=true；更早建的 app.env 没有这一行，用下面这句补上
+sudo grep -q '^PD_CODEX_DAEMON=' /etc/pd/app.env || echo 'PD_CODEX_DAEMON=true' | sudo tee -a /etc/pd/app.env
 sudo systemctl enable --now pd-codex
 sudo systemctl restart pd-runner
 

@@ -1,6 +1,6 @@
 # 架构设计
 
-> 状态：M1–M4 均已完成，剩下 VPS 上线和只能在服务器上做的验证。M6（知识层与总览，§9.11、§8.9）已完成；M5（两层 Agent，§9.10）在设计中。实现中如有偏离，先改本文档再改代码。
+> 状态：M1–M6 的功能均已完成，电子工牌接口（§8.10）也已就绪。剩下 VPS 上线、只能在服务器上做的验证，以及用 ChatGPT 桌面版验证接力（§9.10）。实现中如有偏离，先改本文档再改代码。
 
 ## 1. 定位
 
@@ -54,11 +54,13 @@ VPS（全部是 systemd 服务）
 │  ├─ SSE：读取 runs/*.jsonl，推送 agent 运行事件
 │  ├─ 调度器：提醒、番茄钟到点、定时 agent 任务
 │  └─ Bark 推送
-└─ runner
-   ├─ 从 SQLite 领任务，回写状态和结果
-   ├─ 事件写入 runs/<run-id>.jsonl
-   └─ AsyncCodex ─ Codex app-server（ChatGPT 订阅）── MCP ──▶ app /mcp
-        └─ agent 执行的每条命令都在 Codex 沙箱里运行
+├─ runner
+│  ├─ 从 SQLite 领任务，回写状态和结果
+│  ├─ 事件写入 runs/<run-id>.jsonl
+│  └─ AsyncCodex ─ codex_bridge ──▶ pd-codex（unix socket）
+└─ pd-codex：常驻的 Codex app-server（ChatGPT 订阅）◀── SSH ── ChatGPT 桌面版（§9.10）
+   ├─ MCP ──▶ app /mcp
+   └─ agent 执行的每条命令都在 Codex 沙箱里运行
 
 data/（见 §6）
 ```
@@ -83,33 +85,38 @@ data/（见 §6）
 │   │   ├── schemas/              # Pydantic 入参/出参
 │   │   ├── api/                  # 对外路由 /api/v1/*
 │   │   ├── mcp/                  # todo MCP server
-│   │   ├── services/             # 重复规则、提醒、Bark、云盘、agent 队列
+│   │   ├── services/             # 业务逻辑：任务、重复、提醒、Bark、云盘、agent 队列、知识层、工牌……
 │   │   └── runner/               # runner 入口：python -m app.runner
 │   │       ├── main.py           # 领任务、执行、回写
 │   │       ├── codex_adapter.py  # Codex 适配层（换 agent 只改这里）
+│   │       ├── codex_settings.py # app-server 的环境变量和 -c 配置
+│   │       ├── daemon.py         # pd-codex：常驻的 app-server
+│   │       ├── codex_bridge.py   # SDK 的 stdio ⇄ app-server 的 WebSocket socket
+│   │       ├── library.py        # 全库 Agent：知识层、周报
+│   │       ├── prompts.py        # 提示词与 output schema
 │   │       └── workspace.py      # 工作区、git 快照
 │   └── tests/
 ├── frontend/
 │   └── src/
 │       ├── components/ui/        # shadcn 组件
-│       ├── features/             # tasks / lists / drive / agent / settings
+│       ├── components/layout/    # 整体布局、侧边栏
+│       ├── features/             # 按领域：tasks / lists / tags / drive / agent / calendar / focus / knowledge / review / settings
 │       ├── lib/api/              # 由 OpenAPI 生成的类型与客户端
-│       ├── routes/
-│       └── stores/
+│       ├── pages/                # 路由对应的页面
+│       └── router.tsx
 ├── deploy/
-│   ├── systemd/                  # pd-app.service、pd-runner.service
-│   ├── deploy.sh                 # 拉代码、迁移、构建前端、重启服务
+│   ├── systemd/                  # pd-app、pd-runner、pd-codex，以及 pd-backup 的 service 和 timer
+│   ├── deploy.sh                 # 拉代码、迁移、构建前端、装 agent 工具、重启服务
 │   ├── app.env.example           # /etc/pd/app.env 模板
 │   ├── cloudflared/              # tunnel ingress 示例
 │   ├── litestream.example.yml    # SQLite → R2 备份
+│   ├── backup/                   # restic 备份脚本与配置模板
 │   └── agent-home/               # agent 家的初始内容（AGENTS.md、.gitignore）
 └── docs/
     ├── ARCHITECTURE.md
     ├── deploy.md                 # 首次上线与日常发布手册
     └── codex-proxy.md
 ```
-
-根目录下 `uv init` 生成的 `pyproject.toml`、`main.py`、`.python-version` 在 M1 开始时移入 `backend/`。
 
 ## 5. 技术栈
 
@@ -119,12 +126,12 @@ data/（见 §6）
 - Tailwind CSS v4 + shadcn/ui
 - React Router（SPA 模式）
 - TanStack Query：服务端状态、乐观更新
-- Zustand：少量纯 UI 状态
+- Zustand：少量跨组件的客户端状态（目前只有云盘上传队列）
 - dnd-kit：拖拽排序、看板跨列拖动（触屏上用长按触发，避免和页面滚动冲突）
 - date-fns：日期处理
 - openapi-typescript + openapi-fetch：从后端 OpenAPI 生成类型化客户端
 - react-markdown：任务正文、agent 输出
-- vite-plugin-pwa：可安装到主屏幕（不做离线数据缓存）
+- PWA（可安装到主屏幕，不做离线数据缓存）：尚未接入，计划用 vite-plugin-pwa
 
 ### 后端（app + runner）
 
@@ -153,8 +160,10 @@ data/（见 §6）
 | cloudflared | ingress 指向 `http://localhost:8000` |
 | pd-app | uvicorn（`backend/.venv`），只监听 `127.0.0.1:8000`，单 worker |
 | pd-runner | `python -m app.runner` |
+| pd-codex | `python -m app.runner.daemon`，常驻的 Codex app-server，runner 和桌面版共用（§9.10） |
+| pd-backup（timer） | 每天用 restic 备份，见下文 |
 
-初版 app 和 runner 用同一个系统用户运行。
+初版这些服务都用同一个系统用户 `pd` 运行。
 
 ### 数据目录
 
@@ -176,6 +185,7 @@ data/
 - 免费计划单个请求体上限 100MB，因此云盘上传必须分片（§8.4）。
 - 源站约 100 秒没有数据会被断开（524），因此 SSE 每 15 秒发一次心跳注释。
 - `/ics/*`（日历订阅，§8.5）必须配置 Access Bypass 策略：日历应用无法完成 Access 登录，Google 日历还是从它自己的服务器拉取。如果做公开分享链接，`/s/*` 同理。
+- `/api/v1/badge/*`（电子工牌，§8.10）用单独的 Access Application，策略为 Service Auth，工牌带 service token 访问。
 - cloudflared 转发来的请求和 agent 的请求都从 `127.0.0.1` 进入 app，所以**不能用「是否来自本机」判断请求是否可信**。需要区分时用 Access JWT（见 §12）。
 
 ### 备份
@@ -187,7 +197,7 @@ data/
 
 ### 发布
 
-`deploy/deploy.sh` 依次执行：`git pull` → `uv sync` → `npm ci && npm run build` → `alembic upgrade head` → 重启 `pd-app` 和 `pd-runner`。
+`deploy/deploy.sh` 依次执行：`git pull` → `uv sync` → `alembic upgrade head` → `npm ci && npm run build` → 在 `agent-env/py` 装 agent 用的文档工具 → 重启 `pd-app` 和 `pd-runner`。`pd-codex` 只在它运行的代码变了时才重启（§9.10）。
 
 重启 runner 会中断正在进行的运行。runner 启动时把遗留的 `running` 运行标为 `failed`（原因：runner 重启），可以在界面上重试。
 
@@ -244,6 +254,7 @@ data/
 | `assignee` | `me` / `agent` |
 | `agent_state?` | `executing` / `awaiting_review`，只用于执行，见 §9.2 |
 | `codex_thread_id?` | 当前关联的 Codex thread |
+| `knowledge_at?` | 知识层上次处理这条任务的时间（§9.11） |
 
 任务的工作目录固定为 `agent/tasks/<task-id>/`，不单独存字段。
 
@@ -273,8 +284,8 @@ data/
 
 | 字段 | 说明 |
 |---|---|
-| `task_id` | 所属任务 |
-| `kind` | `refine` / `execute` / `followup` / `scheduled`（旧的 `triage` 只留在历史记录里） |
+| `task_id?` | 所属任务；全库 Agent 的运行为空（§9.11） |
+| `kind` | `refine` / `execute` / `followup` / `scheduled` / `deliver`（§9.2），`knowledge` / `report`（§9.11）；旧的 `triage` 只留在历史记录里 |
 | `status` | `queued` / `running` / `waiting_auth` / `succeeded` / `failed` / `cancelled` |
 | `message?` | 你派活时附的话（执行的补充要求、追问的内容） |
 | `prompt` | 发给 Codex 的完整输入 |
@@ -793,6 +804,7 @@ agent 分两层。单条任务的细节在待办里完善；整件事交出去�
 - 对外接口：`/api/v1/*`，JSON；错误沿用 FastAPI 默认的 `{"detail": ...}`。
 - MCP：`/mcp`。
 - 日历订阅：`/ics/{token}.ics`，公开访问，不经过 Access（§8.5）。
+- 电子工牌：`/api/v1/badge/*`，走 Access 的 service token（§8.10）。
 - SSE：`GET /api/v1/agent/runs/{id}/events`，15 秒心跳。
 - 前端客户端由 OpenAPI 生成（`npm run gen:api`），后端接口改动后要重新生成。
 - 非 `/api`、`/mcp`、`/ics` 的未知路径回退到 `index.html`（SPA 路由）。
@@ -840,7 +852,7 @@ agent 分两层。单条任务的细节在待办里完善；整件事交出去�
 - [x] 日历视图
 - [x] ICS 日历订阅（尚未在真实的日历应用里订阅验证）
 
-### M5：两层 Agent（设计中，§9.10）
+### M5：两层 Agent（§9.10）
 
 - [x] 单条任务的 Agent 改为「完善」：空字段直接填，已设过的给建议，可撤销；去掉单条任务上的执行入口（§9.2）
 - [x] 待办 Agent 联网（每个 turn 用 `sandboxPolicy` 打开 `networkAccess`）
@@ -860,6 +872,12 @@ agent 分两层。单条任务的细节在待办里完善；整件事交出去�
 - [x] 周报：个人回顾和工作周报，模板可在设置页编辑
 - [x] MCP 只读工具；单任务 Agent 带上主题上下文
 - 已知限制：任何修改都会刷新任务的 `updated_at`，包括拖动排序这类与内容无关的改动。这样的任务在当晚也会被重新抽取一次，多花一点额度，但结果不受影响。
+
+### 电子工牌（§8.10）
+
+- [x] `badge/snapshot`、`badge/ops` 接口，`badge_ops` 表与 settings 的工牌字段
+- [ ] 设置页填写名片和状态（目前只能用 `PATCH /api/v1/settings` 改）
+- [ ] 在 Access 里配置 Service Auth，用真实工牌联调
 
 ## 12. 后续加固（初版不做）
 
