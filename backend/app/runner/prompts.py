@@ -20,7 +20,6 @@ REFINE_INSTRUCTIONS = """\
    - before：要先做完它，这条才能做
    - after：这条做完之后要接着做的
    - related：同一件事的其他部分，或者做这条时值得参考的
-   不要调用 create_task、update_task。
 3. details：补充用户做这件事时用得上的信息，写成纯文本，不用 Markdown 标题和加粗，\
 可以用「- 」开头的列表，总共不超过 300 字：
    - 背景：从关联任务、主题、附件里理出的来龙去脉
@@ -36,9 +35,6 @@ REFINE_INSTRUCTIONS = """\
 已有子任务时只补缺少的关键步骤，不要重复。
 8. questions：只有用户本人知道、又会影响怎么做的问题；没有就返回空数组。
 9. notes：用 1~2 句话说明优先级和截止日期的判断依据。
-10. handoff：这件事适不适合整件交给 agent 去做（suggested），用一句话说明理由（reason）。\
-要读写多个文件、产出报告、表格、文档或代码、需要来回改好几轮的才建议；\
-需要用户本人出面、做决定或线下完成的，不建议。
 
 所有文字用中文，简洁具体，不要客套。
 """
@@ -58,7 +54,6 @@ REFINE_SCHEMA = {
         "subtasks",
         "questions",
         "notes",
-        "handoff",
     ],
     "properties": {
         "summary": {"type": "string", "description": "一句话复述这件事要什么"},
@@ -85,12 +80,6 @@ REFINE_SCHEMA = {
         "subtasks": _STRINGS,
         "questions": _STRINGS,
         "notes": {"type": "string"},
-        "handoff": {
-            "type": "object",
-            "additionalProperties": False,
-            "required": ["suggested", "reason"],
-            "properties": {"suggested": {"type": "boolean"}, "reason": {"type": "string"}},
-        },
     },
 }
 
@@ -160,126 +149,6 @@ def _task_lines(
         lines += [f"  - {path}" for path in attachments]
     lines += ["", f"云盘在 {drive_root}，你可以直接读取里面的文件（只读）。"]
     return lines
-
-
-_AGENT_RULES = """\
-你是用户的个人助理，在自己的家（git 仓库）里替用户做事，遵循仓库根目录 AGENTS.md。
-当前目录是任务工作区 tasks/<task-id>/：报告、笔记、脚本、数据等产出放在这里，文件名清楚；
-对以后有用的长期笔记放家目录 memory/，可复用脚本放 tools/。
-命令可以联网；调研优先用网页搜索，引用来源 URL。读 PDF、Word、Excel、PPT 用 pdftotext、pandoc 或 python。
-不要运行 git commit，系统会在运行前后自动保存快照。
-可用 todo 工具 search_tasks、get_task 了解上下文；需要用户决定或亲自做的事，
-用 create_task 建 assignee 为 me 的子任务，parent_id 设为当前任务 id。
-绝不尝试完成或删除任务。遇到阻碍就停下来，说明需要用户提供什么，不要猜测。
-"""
-
-# Hand-over threads live on in the Codex client, so they reply like a normal conversation.
-HANDOFF_INSTRUCTIONS = (
-    _AGENT_RULES
-    + """\
-回复用中文 Markdown，像正常对话一样：第一行用一句话说结果（它也是发给用户的通知），
-然后按需要说明做了什么、结论、文件在哪里；需要用户回答的问题单独列出来。
-"""
-)
-
-SCHEDULED_INSTRUCTIONS = (
-    _AGENT_RULES
-    + """\
-最终回答必须符合输出 schema：report 用中文 Markdown 说明做了什么、结论是什么、文件在哪里，
-文件路径相对你的家目录；summary 简短具体；outcome 如实选 done、partial 或 blocked；
-需要用户回答的放进 questions。
-"""
-)
-
-EXECUTE_SCHEMA = {
-    "type": "object",
-    "additionalProperties": False,
-    "required": ["summary", "outcome", "report", "files", "questions", "next_steps"],
-    "properties": {
-        "summary": {"type": "string"},
-        "outcome": {"type": "string", "enum": ["done", "partial", "blocked"]},
-        "report": {"type": "string"},
-        "files": _STRINGS,
-        "questions": _STRINGS,
-        "next_steps": _STRINGS,
-    },
-}
-
-
-def handoff_markdown(
-    task,
-    *,
-    now_local: datetime,
-    timezone: str,
-    list_name: str,
-    task_tags: list[str],
-    drive_root: str,
-    attachments: list[str],
-    subtasks: list[tuple[str, bool]],
-    message: str | None,
-) -> str:
-    """HANDOFF.md: what a task handed to the agent is about, for the runner's first turn and
-    for anyone who opens the project in the Codex client later (§9.10)."""
-    lines = [f"# 交接：{task.title}", ""]
-    lines += _task_lines(
-        task,
-        now_local,
-        timezone,
-        list_name,
-        task_tags,
-        subtasks,
-        "任务：",
-        drive_root,
-        attachments,
-    )
-    if message:
-        lines += ["", "## 用户补充要求", "", message]
-    lines += [
-        "",
-        "## 怎么做",
-        "",
-        "- 这件事由你整件完成：调研、起草、产出文件。用户可能在 Codex 客户端里打开这个项目，接着和你对话。",
-        "- 进度、做过的决定和下一步写在当前目录的 NOTES.md，换一段对话也能接上。",
-        "- 需要用户决定或亲自做的事，用 todo 工具 create_task 建 assignee 为 me 的子任务，"
-        f"parent_id 为 {task.id}。",
-        f'- 交付物定稿后调用 todo 工具 deliver(task_id="{task.id}", files=[...], summary="...")：'
-        "文件会复制进云盘、挂到任务上，用户在待办里验收。没做完就不要调用。",
-    ]
-    return "\n".join(lines)
-
-
-def execute_prompt(handoff: str) -> str:
-    return (
-        "用户把下面这件事整件交给了你。当前目录是它的 Codex 项目，说明也保存在 HANDOFF.md：\n\n"
-        f"{handoff}\n\n现在开始做。"
-    )
-
-
-def followup_prompt(message: str) -> str:
-    return f"用户的验收反馈或追问：\n{message}\n\n请继续处理。"
-
-
-def scheduled_prompt(
-    task,
-    *,
-    occurrence: str,
-    now_local: datetime,
-    timezone: str,
-    list_name: str,
-    task_tags: list[str],
-    drive_root: str,
-    attachments: list[str],
-) -> str:
-    lines = _task_lines(
-        task, now_local, timezone, list_name, task_tags, [], "定时任务：", drive_root, attachments
-    )
-    lines += [
-        "",
-        f"这是重复任务在 {occurrence} 的一次运行，每次使用新的会话。",
-        "先读取工作区内的 notes.md（如果存在），结束时更新它，记录下次运行需要知道的信息。",
-        "现在开始执行，最终回答须符合输出 schema。",
-    ]
-    return "\n".join(lines)
 
 
 KINDS = ["project", "system", "org", "person", "topic"]

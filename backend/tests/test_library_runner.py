@@ -3,7 +3,6 @@ import json
 from datetime import UTC, date, datetime
 
 import pytest
-from openai_codex import Sandbox
 from sqlalchemy import select
 
 from app.models import AgentRun, Report, Task, Topic
@@ -74,7 +73,7 @@ class LibraryAdapter(FakeAdapter):
 def test_knowledge_end_to_end_progress_auth_and_incremental(api, factory, config, monkeypatch):
     hidden = api.post("/lists", name="隐私", knowledge_scope="excluded")
     api.task("秘密哨兵", content="不应发送", list_id=hidden["id"])
-    task = api.task("启动项目")
+    api.task("启动项目")
     api.task("项目排期")  # a line of work needs two tasks to stay on the overview
     run = api.post("/knowledge/refresh")
     adapter = LibraryAdapter(factory, run["id"], "assign")
@@ -97,12 +96,10 @@ def test_knowledge_end_to_end_progress_auth_and_incremental(api, factory, config
         assert saved["progress"] == {"stage": "summarize", "done": 1, "total": 1}
         assert saved["result"]["topics"] == 1
         assert saved["result"]["tasks_processed"] == 2
-        assert saved["commit_before"] is saved["commit_after"] is None
         assert adapter.stages == ["extract", "merge", "assign", "assign", "summarize"]
         with factory() as db:
             assert k.pending(db) == []
             assert "时间线" in db.scalar(select(Topic)).summary
-            assert db.get(Task, task["id"]).codex_thread_id is None
         new = api.task("第二步")
         with factory() as db:
             incremental = agent.enqueue_library(db, "knowledge", "incremental")
@@ -115,7 +112,6 @@ def test_knowledge_end_to_end_progress_auth_and_incremental(api, factory, config
         await runner.close()
 
     asyncio.run(scenario())
-    assert all(c["sandbox"] == Sandbox.read_only for c in adapter.calls)
     assert all(c["cwd"] == config.data_dir / "agent/global" for c in adapter.calls)
     assert all(
         "秘密哨兵" not in c["prompt"] and "不应发送" not in c["prompt"] for c in adapter.calls
@@ -159,7 +155,6 @@ def test_cancel_between_turns(api, factory, config, stage):
     saved = api.get(f"/agent/runs/{run['id']}")
     assert saved["status"] == "cancelled"
     assert adapter.stages[-1] == stage
-    assert saved["commit_before"] is None
 
 
 def test_parallel_limit_and_task_changes_during_turn(api, factory, config):
@@ -278,7 +273,6 @@ def test_library_failure_and_shutdown(api, factory, config, failure):
     asyncio.run(scenario())
     saved = api.get(f"/agent/runs/{run['id']}")
     assert saved["status"] == ("cancelled" if failure == "shutdown" else "failed")
-    assert saved["commit_before"] is saved["commit_after"] is None
     assert not list((config.data_dir / "agent/global").glob("wiki/*.md"))
 
 

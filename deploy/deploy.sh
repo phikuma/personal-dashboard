@@ -6,8 +6,14 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 echo "==> git pull"
-before=$(git rev-parse HEAD)
 git pull --ff-only
+
+# The shared Codex app-server is gone and the runner starts its own; two of them on one
+# CODEX_HOME revoke each other's login. Stop before migrating if it still runs.
+if systemctl is-active --quiet pd-codex 2>/dev/null; then
+  echo "!! pd-codex is still running; disable it first (docs/deploy.md「停用 pd-codex」)" >&2
+  exit 1
+fi
 
 echo "==> backend"
 (cd backend && uv sync --frozen --no-dev && .venv/bin/alembic upgrade head)
@@ -22,13 +28,6 @@ uv venv -q --allow-existing "$tools"
 uv pip install -q --python "$tools" openpyxl python-docx python-pptx pypdf
 
 echo "==> restart"
-# The shared Codex app-server also carries desktop-client sessions: restart it only when what
-# it runs has changed.
-if systemctl cat pd-codex >/dev/null 2>&1 &&
-  ! git diff --quiet "$before" HEAD -- backend/uv.lock backend/app/runner/daemon.py \
-    backend/app/runner/codex_settings.py; then
-  sudo systemctl restart pd-codex
-fi
 sudo systemctl restart pd-app pd-runner
 
 for _ in $(seq 1 40); do

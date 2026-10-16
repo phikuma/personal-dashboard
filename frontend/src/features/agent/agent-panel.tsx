@@ -8,8 +8,8 @@ import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import {
   KIND_LABELS,
+  executeResult,
   isActive,
-  isExecution,
   refineResult,
   useCancelRun,
   useRefine,
@@ -17,8 +17,7 @@ import {
   useTaskRuns,
   type AgentRun,
 } from "@/features/agent/api"
-import { ExecutionCard } from "@/features/agent/execution-card"
-import { HandoffDialog } from "@/features/agent/handoff-dialog"
+import { Markdown } from "@/components/markdown"
 import { RefineCard } from "@/features/agent/refine-card"
 import { RunLog } from "@/features/agent/run-log"
 import type { Task } from "@/lib/api/types"
@@ -86,7 +85,7 @@ function RunHistory({ runs, selected, onSelect }: { runs: AgentRun[]; selected: 
   )
 }
 
-/** Agent activity on one task: refine results, execution results and review, run history. */
+/** Agent activity on one task: refine results and run history (older runs read-only). */
 export function AgentPanel({ task }: { task: Task }) {
   const { data: runs = [] } = useTaskRuns(task.id)
   const latest = runs[0]
@@ -98,17 +97,16 @@ export function AgentPanel({ task }: { task: Task }) {
   const [historyOpen, setHistoryOpen] = useState(false)
   const [shown, setShown] = useState<boolean | null>(null)
   const [openedAt] = useState(() => Date.now())
-  const [handingOff, setHandingOff] = useState(false)
 
   if (!latest) return null
   const run = runs.find((r) => r.id === selectedId) ?? latest
   const isLatest = run.id === latest.id
   const active = isActive(run)
   const refined = refineResult(run)
+  const executed = executeResult(run)
   // Fresh results open by themselves; older ones stay folded behind a button.
   const recent = !!run.finished_at && openedAt - new Date(run.finished_at).getTime() < 3_600_000
   const open = shown ?? (!isLatest || recent || !!refined?.questions.length)
-  const reviewing = isLatest && !active && isExecution(run) && task.agent_state === "awaiting_review"
 
   return (
     <section className="grid grid-cols-1 gap-2">
@@ -124,7 +122,7 @@ export function AgentPanel({ task }: { task: Task }) {
               取消
             </Button>
           )}
-          {!active && refined && (
+          {!active && (refined || executed) && (
             <Button variant="ghost" size="xs" onClick={() => setShown(!open)}>
               {open ? "收起" : "查看结果"}
             </Button>
@@ -170,13 +168,13 @@ export function AgentPanel({ task }: { task: Task }) {
         </p>
       )}
 
-      {run.status === "failed" && !isExecution(run) && <p className="text-sm text-red-500">{run.error ?? "未知错误"}</p>}
-      {refined && open && (
-        <RefineCard task={task} result={refined} busy={refine.isPending} onHandOff={() => setHandingOff(true)} />
+      {run.status === "failed" && <p className="text-sm text-red-500">{run.error ?? "未知错误"}</p>}
+      {refined && open && <RefineCard task={task} result={refined} busy={refine.isPending} />}
+      {executed && open && (
+        <div className="rounded-md border p-3 text-sm">
+          <Markdown>{executed.report}</Markdown>
+        </div>
       )}
-      <HandoffDialog task={task} open={handingOff} onOpenChange={setHandingOff} />
-
-      {isExecution(run) && !active && (isLatest || open) && <ExecutionCard task={task} run={run} reviewing={reviewing} />}
 
       <div>
         <button

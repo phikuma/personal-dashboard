@@ -11,14 +11,11 @@ def test_refine_queue_and_cancel(api, client, factory):
     path = f"/tasks/{task['id']}/agent/refine"
     run = api.post(path)
     assert (run["status"], run["kind"], run["task_title"]) == ("queued", "refine", "完善这个")
-    current = api.get(f"/tasks/{task['id']}")
-    assert (current["assignee"], current["agent_state"]) == ("me", None)
     assert client.post("/api/v1" + path).status_code == 409
     assert api.get("/agent/runs", task_id=task["id"]) == [run]
     assert api.get(f"/agent/runs/{run['id']}") == run
     cancelled = api.post(f"/agent/runs/{run['id']}/cancel")
     assert cancelled["status"] == "cancelled" and cancelled["finished_at"]
-    assert api.get(f"/tasks/{task['id']}")["agent_state"] is None
     assert client.post(f"/api/v1/agent/runs/{run['id']}/cancel").status_code == 409
     running = api.post(path)
     with factory() as db:
@@ -26,7 +23,6 @@ def test_refine_queue_and_cancel(api, client, factory):
         db.commit()
     cancelled = api.post(f"/agent/runs/{running['id']}/cancel")
     assert cancelled["status"] == "running" and cancelled["cancel_requested"]
-    assert api.get(f"/tasks/{task['id']}")["agent_state"] is None
     assert api.get("/agent/runs", limit=1)[0]["id"] == running["id"]
     done = api.task(status="done")
     assert client.post(f"/api/v1/tasks/{done['id']}/agent/refine").status_code == 400
@@ -83,93 +79,31 @@ def test_events_replay(api, client, factory, config):
     ]
 
 
-def test_agent_view(api):
-    api.task("ordinary")
-    first = api.task("assigned", assignee="agent")
-    second = api.task("awaiting", agent_state="awaiting_review")
-    api.task("done", assignee="agent", agent_state="awaiting_review", status="done")
-    deleted = api.task("deleted", assignee="agent", agent_state="awaiting_review")
-    api.delete(f"/tasks/{deleted['id']}")
-    assert [t["id"] for t in api.get("/tasks", view="agent")] == [second["id"], first["id"]]
-    assert api.get("/views/counts")["agent"] == 1
-    api.patch(f"/tasks/{first['id']}", title="updated")
-    assert api.get("/tasks", view="agent")[0]["id"] == first["id"]
-
-
-def test_execution_endpoints(api, client, factory):
-    for kind in ("execute", "followup"):
-        task = api.task()
-        path = f"/api/v1/tasks/{task['id']}/agent/{kind}"
-        response = client.post(path, json={"message": "  补充要求  "})
-        assert response.status_code == 200
-        run = response.json()
-        assert run["kind"] == kind and run["message"] == "补充要求"
-        assert run["occurrence"] is None
-        current = api.get(f"/tasks/{task['id']}")
-        assert (current["assignee"], current["agent_state"]) == ("agent", "executing")
-        assert client.post(path, json={"message": "第二次"}).status_code == 409
-        api.post(f"/agent/runs/{run['id']}/cancel")
-        for status in ("done", "wont_do"):
-            api.patch(f"/tasks/{task['id']}", status=status)
-            assert client.post(path, json={"message": "执行"}).status_code == 400
-        api.patch(f"/tasks/{task['id']}", status="open")
-        api.delete(f"/tasks/{task['id']}")
-        assert client.post(path, json={"message": "执行"}).status_code == 400
+def test_no_hand_over(api, client):
     task = api.task()
-    for body in ({}, {"message": ""}, {"message": " \n\t"}, {"message": None}):
-        assert (
-            client.post(f"/api/v1/tasks/{task['id']}/agent/followup", json=body).status_code == 422
-        )
-    run = api.post(f"/tasks/{task['id']}/agent/execute", message="  ")
-    assert run["message"] is None
-    assert client.get("/api/v1/agent/runs/missing/diff").status_code == 404
-    assert client.get(f"/api/v1/agent/runs/{run['id']}/diff").status_code == 409
-    with factory() as db:
-        db.get(AgentRun, run["id"]).commit_before = "a" * 40
-        db.commit()
-    assert client.get(f"/api/v1/agent/runs/{run['id']}/diff").status_code == 409
-
-
-def test_queued_execution_cancel_restores_previous_state(api, factory):
-    from app.models import Task
-
     for kind in ("execute", "followup"):
-        for previous_kind, status, state in (
-            (None, None, None),
-            ("refine", "succeeded", None),
-            ("triage", "succeeded", None),
-            ("execute", "failed", "awaiting_review"),
-            ("followup", "succeeded", "awaiting_review"),
-            ("scheduled", "cancelled", "awaiting_review"),
-        ):
-            for queued_status in ("queued", "waiting_auth"):
-                task = api.task()
-                with factory() as db:
-                    if previous_kind:
-                        db.add(
-                            AgentRun(
-                                task_id=task["id"],
-                                kind=previous_kind,
-                                status=status,
-                                finished_at=utcnow() - timedelta(minutes=1),
-                            )
-                        )
-                    db.get(Task, task["id"]).agent_state = state
-                    db.commit()
-                run = api.post(f"/tasks/{task['id']}/agent/{kind}", message="继续")
-                with factory() as db:
-                    db.get(AgentRun, run["id"]).status = queued_status
-                    db.commit()
-                api.post(f"/agent/runs/{run['id']}/cancel")
-                assert api.get(f"/tasks/{task['id']}")["agent_state"] == state
+        response = client.post(f"/api/v1/tasks/{task['id']}/agent/{kind}", json={})
+        assert response.status_code == 404
+    assert client.get("/api/v1/tasks", params={"view": "agent"}).status_code == 422
+    assert "agent" not in api.get("/views/counts")
+    assert "assignee" not in api.get(f"/tasks/{task['id']}")
 
 
 def test_result_union_openapi(client):
     from pydantic import TypeAdapter
 
     from app.schemas.agent import AgentRunOut, ExecuteResult, RefineResult, TriageResult
-    from tests.test_runner import EXECUTION, RESULT
+    from tests.test_runner import RESULT
 
+    execution = {
+        "summary": "已整理资料",
+        "outcome": "done",
+        "report": "# 报告",
+        "files": ["report.md"],
+        "questions": [],
+        "next_steps": [],
+        "delivered": [],
+    }
     triage = {
         "summary": "旧的分析",
         "verdict": "actionable",
@@ -186,7 +120,7 @@ def test_result_union_openapi(client):
     result_type = TypeAdapter(AgentRunOut.model_fields["result"].annotation)
     assert isinstance(result_type.validate_python(refined), RefineResult)
     assert isinstance(result_type.validate_python(triage), TriageResult)
-    assert isinstance(result_type.validate_python(EXECUTION), ExecuteResult)
+    assert isinstance(result_type.validate_python(execution), ExecuteResult)
     schema = client.get("/openapi.json").json()["components"]["schemas"]
     assert schema["AgentRunOut"]["properties"]["result"]["anyOf"] == [
         {"$ref": "#/components/schemas/RefineResult"},

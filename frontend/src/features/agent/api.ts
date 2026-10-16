@@ -9,7 +9,6 @@ import { invalidateTaskData } from "@/features/tasks/api"
 export type AgentRun = ResponseOf<paths["/api/v1/agent/runs/{id}"]["get"]>
 export type RefineResult = components["schemas"]["RefineResult"]
 export type ExecuteResult = components["schemas"]["ExecuteResult"]
-export type RunDiff = ResponseOf<paths["/api/v1/agent/runs/{id}/diff"]["get"]>
 export type AgentStatus = ResponseOf<paths["/api/v1/agent/status"]["get"]>
 
 export const ACTIVE_RUN_STATES: AgentRun["status"][] = ["queued", "running", "waiting_auth"]
@@ -25,7 +24,7 @@ export const KIND_LABELS: Record<AgentRun["kind"], string> = {
   report: "周报",
 }
 
-/** execute / followup / scheduled / deliver: runs that may produce files and end in review. */
+/** Old hand-over and scheduled runs: no longer started, still shown in a task's history. */
 export const isExecution = (run?: AgentRun) =>
   !!run && (run.kind === "execute" || run.kind === "followup" || run.kind === "scheduled" || run.kind === "deliver")
 
@@ -68,42 +67,6 @@ export function useRefine() {
     mutationFn: (taskId: string) =>
       unwrap(api.POST("/api/v1/tasks/{id}/agent/refine", { params: { path: { id: taskId } } })),
     onSettled: invalidate,
-  })
-}
-
-/** Hand the whole task over: the runner makes its folder a Codex project and starts on it. */
-export function useHandOff() {
-  const invalidate = useInvalidateAgent()
-  return useMutation({
-    mutationFn: ({ taskId, message }: { taskId: string; message?: string | null }) =>
-      unwrap(
-        api.POST("/api/v1/tasks/{id}/agent/execute", {
-          params: { path: { id: taskId } },
-          body: { message: message?.trim() || null },
-        }),
-      ),
-    onSettled: invalidate,
-  })
-}
-
-export function useFollowup() {
-  const invalidate = useInvalidateAgent()
-  return useMutation({
-    mutationFn: ({ taskId, message }: { taskId: string; message: string }) =>
-      unwrap(
-        api.POST("/api/v1/tasks/{id}/agent/followup", { params: { path: { id: taskId } }, body: { message } }),
-      ),
-    onSettled: invalidate,
-  })
-}
-
-/** File list and patch between a run's before/after snapshots. */
-export function useRunDiff(run: AgentRun | undefined, enabled: boolean) {
-  return useQuery({
-    queryKey: ["agent", "diff", run?.id],
-    queryFn: () => unwrap(api.GET("/api/v1/agent/runs/{id}/diff", { params: { path: { id: run!.id } } })),
-    enabled: enabled && !!run?.commit_before && !!run?.commit_after,
-    staleTime: Infinity,
   })
 }
 

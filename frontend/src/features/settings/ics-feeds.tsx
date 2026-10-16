@@ -17,7 +17,6 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
 import { useLists } from "@/features/lists/api"
 import {
@@ -29,8 +28,6 @@ import {
   type IcsFilters,
 } from "@/features/settings/api"
 import { useTags } from "@/features/tags/api"
-
-const ASSIGNEES = { any: "不限", me: "我", agent: "Agent" } as const
 
 function useFilterSummary() {
   const { data: lists = [] } = useLists()
@@ -44,7 +41,6 @@ function useFilterSummary() {
     return [
       listNames.length ? listNames.join("、") : "全部清单",
       ...tagNames,
-      f.assignee ? `负责人：${ASSIGNEES[f.assignee]}` : null,
       f.include_done ? "含已完成" : null,
     ]
       .filter(Boolean)
@@ -71,7 +67,7 @@ function FeedDialog({ feed, open, onOpenChange }: { feed?: IcsFeed; open: boolea
   const save = useSaveIcsFeed()
   const [name, setName] = useState(feed?.name ?? "待办")
   const [filters, setFilters] = useState<IcsFilters>(
-    feed?.filters ?? { list_ids: [], tag_ids: [], assignee: null, include_done: false },
+    feed?.filters ?? { list_ids: [], tag_ids: [], include_done: false },
   )
   const toggle = (key: "list_ids" | "tag_ids", id: string) =>
     setFilters((f) => {
@@ -112,24 +108,6 @@ function FeedDialog({ feed, open, onOpenChange }: { feed?: IcsFeed; open: boolea
               </div>
             </div>
           )}
-          <div className="flex items-center justify-between gap-3">
-            <Label>负责人</Label>
-            <Select
-              value={filters.assignee ?? "any"}
-              onValueChange={(v) => setFilters((f) => ({ ...f, assignee: v === "any" ? null : (v as "me" | "agent") }))}
-            >
-              <SelectTrigger size="sm" className="w-28">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {Object.entries(ASSIGNEES).map(([value, label]) => (
-                  <SelectItem key={value} value={value}>
-                    {label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
           <label className="flex items-center justify-between gap-3 text-sm">
             包含已完成的任务（标题前加 ✓）
             <Switch checked={!!filters.include_done} onCheckedChange={(v) => setFilters((f) => ({ ...f, include_done: v }))} />

@@ -7,7 +7,7 @@ from app.models import Settings, Task
 
 
 def anchor(task, timezone):
-    """The moment a task "happens" for reminders and scheduled agent runs.
+    """The moment a task "happens" for reminders.
 
     Start before due; all-day tasks count from 09:00 local time on their day.
     """

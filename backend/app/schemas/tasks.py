@@ -5,7 +5,6 @@ from pydantic import AfterValidator, AwareDatetime, Field, model_validator
 
 from app.schemas.common import EntityOut, Input, Move, Name, Output, Timezone
 
-AgentState = Literal["executing", "awaiting_review"]
 UTCInput = Annotated[AwareDatetime, AfterValidator(lambda value: value.astimezone(UTC))]
 
 
@@ -50,9 +49,6 @@ class TaskPatch(Input):
     repeat_from: Literal["due", "completion"] | None = Field(
         None, json_schema_extra={"nonnullable": True}
     )
-    assignee: Literal["me", "agent"] | None = Field(None, json_schema_extra={"nonnullable": True})
-    agent_state: AgentState | None = None
-    codex_thread_id: str | None = None
 
 
 class TaskCreate(TaskPatch):
@@ -62,7 +58,6 @@ class TaskCreate(TaskPatch):
     is_all_day: bool = True
     status: Literal["open", "done", "wont_do"] = "open"
     repeat_from: Literal["due", "completion"] = "due"
-    assignee: Literal["me", "agent"] = "me"
 
 
 class TaskMove(Move):
@@ -89,9 +84,6 @@ class TaskOut(EntityOut):
     repeat_from: Literal["due", "completion"]
     sort_key: str
     completed_at: datetime | None
-    assignee: Literal["me", "agent"]
-    agent_state: AgentState | None
-    codex_thread_id: str | None
     estimated_pomos: int | None
     deleted_at: datetime | None
     tag_ids: list[str]
@@ -106,7 +98,6 @@ class Counts(Output):
     today: int
     tomorrow: int
     next7: int
-    agent: int
 
 
 class TaskCompletionOut(Output):

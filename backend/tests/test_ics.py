@@ -97,57 +97,37 @@ def test_filters_combine_and_match_any(api, client):
     lists = [api.post("/lists", name=name) for name in ("A", "B", "C")]
     tags = [api.post("/tags", name=name) for name in ("X", "Y", "Z")]
     for index, task_list in enumerate(lists):
-        for assignee in ("me", "agent"):
-            api.task(
-                f"{index} {assignee}",
-                list_id=task_list["id"],
-                tag_ids=[tags[index]["id"]],
-                assignee=assignee,
-                due_date="2026-09-28",
-            )
-    api.task(
-        "wrong tag",
-        list_id=lists[0]["id"],
-        tag_ids=[tags[2]["id"]],
-        assignee="agent",
-        due_date="2026-09-28",
-    )
-    api.task(
-        "wrong list",
-        list_id=lists[2]["id"],
-        tag_ids=[tags[0]["id"]],
-        assignee="agent",
-        due_date="2026-09-28",
-    )
-    api.task(
-        "done",
-        list_id=lists[0]["id"],
-        tag_ids=[tags[0]["id"]],
-        assignee="agent",
-        due_date="2026-09-28",
-        status="done",
-    )
+        api.task(
+            str(index),
+            list_id=task_list["id"],
+            tag_ids=[tags[index]["id"]],
+            due_date="2026-09-28",
+        )
+    for title, list_index, tag_index, status in (
+        ("wrong tag", 0, 2, "open"),
+        ("wrong list", 2, 0, "open"),
+        ("done", 0, 0, "done"),
+    ):
+        api.task(
+            title,
+            list_id=lists[list_index]["id"],
+            tag_ids=[tags[tag_index]["id"]],
+            due_date="2026-09-28",
+            status=status,
+        )
     filters = {
         "list_ids": [row["id"] for row in lists[:2]],
         "tag_ids": [row["id"] for row in tags[:2]],
-        "assignee": "agent",
     }
     feed = api.post("/ics-feeds", name="filtered", filters=filters)
     _, calendar = read_feed(client, feed)
-    assert {str(event["SUMMARY"]) for event in calendar.walk("VEVENT")} == {"0 agent", "1 agent"}
+    assert {str(event["SUMMARY"]) for event in calendar.walk("VEVENT")} == {"0", "1"}
     feed = api.patch(f"/ics-feeds/{feed['id']}", filters={**filters, "include_done": True})
     _, calendar = read_feed(client, feed)
-    assert {str(event["SUMMARY"]) for event in calendar.walk("VEVENT")} == {
-        "0 agent",
-        "1 agent",
-        "✓ done",
-    }
-    feed = api.patch(f"/ics-feeds/{feed['id']}", filters={"assignee": "me"})
-    _, calendar = read_feed(client, feed)
-    assert len(calendar.walk("VEVENT")) == 3
+    assert {str(event["SUMMARY"]) for event in calendar.walk("VEVENT")} == {"0", "1", "✓ done"}
     feed = api.patch(f"/ics-feeds/{feed['id']}", filters={})
     _, calendar = read_feed(client, feed)
-    assert len(calendar.walk("VEVENT")) == 8
+    assert len(calendar.walk("VEVENT")) == 5
 
 
 def test_feed_management_urls_rotation_and_delete(api, client, config):

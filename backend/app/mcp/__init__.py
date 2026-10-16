@@ -1,4 +1,3 @@
-import logging
 from datetime import UTC, date, datetime, time
 from zoneinfo import ZoneInfo
 
@@ -6,12 +5,8 @@ from mcp.server.mcpserver import MCPServer
 from sqlalchemy import and_, or_, select
 
 from app.core.config import config
-from app.models import Section, Settings, Tag, Task, TaskCompletion, TaskList
-from app.schemas.tasks import TaskCreate, TaskPatch
-from app.services import agent, bark, drive, knowledge, review, tasks
-from app.services.ordering import key_for
-
-logger = logging.getLogger(__name__)
+from app.models import Section, Settings, Task, TaskCompletion, TaskList
+from app.services import drive, knowledge, review, tasks
 
 
 class TodoTools:
@@ -146,104 +141,17 @@ class TodoTools:
         with self.factory() as db:
             return knowledge.detail(db, id).model_dump(mode="json")
 
-    def create_task(
-        self,
-        title: str,
-        content: str = "",
-        list_id: str | None = None,
-        parent_id: str | None = None,
-        due_date: str | None = None,
-        priority: int = 0,
-    ) -> dict:
-        """Create an open task assigned to the user (me). Omit list_id for the inbox, or supply
-        parent_id to create a subtask in its parent's list. due_date uses YYYY-MM-DD;
-        priority is 0 (none), 1 (low), 3 (medium), or 5 (high).
-        """
-        values = dict(title=title, content=content, priority=priority)
-        for key, value in (("list_id", list_id), ("parent_id", parent_id), ("due_date", due_date)):
-            if value is not None:
-                values[key] = value
-        with self.factory() as db:
-            return self.full(db, tasks.create(db, TaskCreate(**values)))
-
-    def update_task(
-        self,
-        task_id: str,
-        title: str | None = None,
-        content: str | None = None,
-        priority: int | None = None,
-        due_date: str | None = None,
-        tag_names: list[str] | None = None,
-    ) -> dict:
-        """Update only title, content, priority, due date or tags. Cannot change status or delete.
-        Omitted/null fields stay unchanged. due_date is YYYY-MM-DD (sets an all-day deadline).
-        tag_names replaces all tags; unknown names are created and [] clears tags.
-        """
-        values = {
-            key: value
-            for key, value in (
-                ("title", title),
-                ("content", content),
-                ("priority", priority),
-            )
-            if value is not None
-        }
-        if due_date is not None:
-            values.update(due_date=date.fromisoformat(due_date), is_all_day=True)
-        with self.factory() as db:
-            tasks.get(db, Task, task_id)
-            if tag_names is not None:
-                ids = []
-                for name in dict.fromkeys(tag_names):
-                    if not name.strip():
-                        raise ValueError("Tag name cannot be empty")
-                    tag = db.scalar(select(Tag).where(Tag.name == name))
-                    if tag is None:
-                        tag = Tag(name=name, sort_key=key_for(db, Tag, []))
-                        db.add(tag)
-                        db.flush()
-                    ids.append(tag.id)
-                values["tag_ids"] = ids
-            return self.full(db, tasks.update(db, task_id, TaskPatch(**values)))
-
-    def deliver(self, task_id: str, files: list[str], summary: str) -> dict:
-        """Hand the finished deliverables of a task back to the user. files are paths in your
-        home: absolute, relative to the task folder tasks/<task_id>/, or relative to the home.
-        They are copied into the user's drive under 「Agent 产出/<task title>/」 and attached to
-        the task, which then waits for the user's review. summary says in one or two sentences
-        what was done. Call it only when the deliverables are final.
-        """
-        with self.factory() as db:
-            entries = agent.deliver(db, task_id, files, summary)
-            task = db.get(Task, task_id)
-            url = db.get(Settings, 1).bark_url
-        if url:
-            try:
-                bark.send(
-                    url,
-                    f"交付：{task.title}",
-                    summary,
-                    self.config.public_base_url if self.config else None,
-                    group="agent",
-                    path=f"/tasks/{task_id}",
-                )
-            except Exception:
-                logger.exception("Bark delivery notification failed")
-        return {"task_id": task_id, "delivered": [entry.path for entry in entries]}
-
 
 def create_mcp(session_factory, app_config=config):
+    # Read-only: agents look tasks up for context; what they suggest is written by the runner.
     mcp = MCPServer("todo", instructions="Personal todo tools. Read tasks to understand context.")
     tools = TodoTools(session_factory, app_config)
     for name in (
         "search_tasks",
         "get_task",
-        "create_task",
-        "update_task",
         "review",
         "list_topics",
         "get_topic",
-        "deliver",
     ):
         mcp.tool()(getattr(tools, name))
     return mcp

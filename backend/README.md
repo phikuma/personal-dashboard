@@ -58,49 +58,49 @@ uv run python -m app.runner
 ```
 
 Run one runner process. The installed `openai-codex` package supplies the Codex binary; a
-separate CLI is unnecessary. Locally the runner starts its own Codex app-server with your normal
-Codex login. In production `pd-codex.service` (`python -m app.runner.daemon`) keeps one shared
-app-server, and the runner reaches it through `app.runner.codex_bridge` (§9.10). Tests inject a
-fake adapter and never touch Codex or your account.
+separate CLI is unnecessary. The runner starts its own Codex app-server through the SDK, using
+`PD_CODEX_HOME` (locally your normal Codex login). Never run a second app-server on the same
+Codex home: refresh tokens are single-use, so two processes revoke each other's login (§9.8).
+Tests inject a fake adapter and never touch Codex or your account.
 
 | Variable | Default |
 | --- | --- |
 | `PD_CODEX_HOME` | Unset; uses the SDK's normal Codex home |
-| `PD_CODEX_DAEMON` | `false`; `true` connects to the shared app-server instead of starting one |
 | `PD_AGENT_CONCURRENCY` | `1` |
 | `PD_APP_URL` | `http://127.0.0.1:8000`; Codex reaches the todo MCP at `/mcp/` here |
-| `PD_AGENT_TURN_TIMEOUT` | `900` seconds (refine, knowledge, report) |
-| `PD_AGENT_EXECUTE_TIMEOUT` | `3600` seconds (execute, followup, scheduled) |
+| `PD_AGENT_TURN_TIMEOUT` | `900` seconds per turn |
 
-The runner initializes `data_dir/agent` as a git repository, copies missing files from
-`deploy/agent-home`, uses `agent/tasks/<task-id>/` as each task's working directory and
-`agent/global/` for library-wide runs. Writable runs are snapshotted before and after; JSONL
-events are appended to `data_dir/runs/<run-id>.jsonl`.
+The agent is read-only. Every run opens a new thread; each turn uses a read-only sandbox with
+network access and live web search, and its final answer follows an output schema. The runner,
+not the agent, writes results: refine results are applied to the task (empty fields filled,
+subtasks and an "—— Agent 补充" block appended, the rest kept as suggestions, all undoable).
 
-Run kinds: `refine`, `execute` (hand-over), `followup`, `scheduled`, `deliver` (recorded when the
-client delivers, never run), and the library-wide `knowledge` and `report`. Endpoints, all under
+The runner `git init`s `data_dir/agent` (so Codex applies its root `AGENTS.md`), copies missing
+files from `deploy/agent-home`, uses `agent/tasks/<task-id>/` as each task's working directory
+and `agent/global/` for library-wide runs (the runner writes `wiki/` and `reports/`). It takes
+no snapshots. JSONL events are appended to `data_dir/runs/<run-id>.jsonl`.
+
+Run kinds: `refine`, and the library-wide `knowledge` and `report`. Older kinds (`triage`,
+`execute`, `followup`, `scheduled`, `deliver`) remain in history only. Endpoints, all under
 `/api/v1` with full schemas in `/openapi.json`:
 
 | Method / path | Purpose |
 | --- | --- |
 | `POST /tasks/{id}/agent/refine` | Queue a refine run; a duplicate active run returns 409 |
-| `POST /tasks/{id}/agent/execute` | Hand the task over (optional `message`) |
-| `POST /tasks/{id}/agent/followup` | Follow up on the task's thread (`message` required) |
 | `GET /agent/runs?task_id=&limit=20` | Newest-first `AgentRunOut[]` |
 | `GET /agent/runs/{id}` | `AgentRunOut` |
-| `GET /agent/runs/{id}/diff` | Files and patch between the run's snapshots |
 | `POST /agent/runs/{id}/cancel` | Queued/waiting runs cancel immediately, running runs request interrupt |
 | `GET /agent/runs/{id}/events` | SSE: JSONL `data`, 15-second `: ping`, terminal `event: end` |
 | `GET /agent/status` | Heartbeat/online, auth/account, login details, queued/running counts |
 | `POST /agent/login` | Requests device login; 409 if authenticated or login already pending |
 | `POST /knowledge/refresh`, `POST /reports` | Queue library-wide runs (§9.11) |
 
-The unauthenticated `/mcp/` endpoint exposes `search_tasks`, `get_task`, `create_task`,
-`update_task`, `deliver`, and the read-only `review`, `list_topics`, `get_topic`. Writes reuse
-the task services; the agent cannot complete or delete tasks.
+The unauthenticated `/mcp/` endpoint is read-only: `search_tasks`, `get_task`, `review`,
+`list_topics`, `get_topic`. The agent cannot create, change, complete or delete tasks.
 
 On auth loss, the runner pauses queued work as `waiting_auth`, alerts through Bark once per
-outage, and requeues it after successful authentication. Device login stays in a background
+outage, and requeues it after successful authentication. The only other push is "总览已更新"
+after a manual knowledge refresh; refine never pushes. Device login stays in a background
 coroutine so heartbeats and running turns continue.
 
 Implementation details: SQLite partial unique indexes enforce one active run per task (and one

@@ -1,5 +1,4 @@
 import asyncio
-import json
 from types import SimpleNamespace
 
 import pytest
@@ -46,14 +45,6 @@ class FakeClient:
         self.sdk.turn_args = thread_id, prompt, params
         return SimpleNamespace(turn=SimpleNamespace(id="turn-1")), None
 
-    async def thread_start(self, params):
-        self.sdk.project_thread = params
-        return SimpleNamespace(thread=SimpleNamespace(id="thread-in-project"))
-
-    async def request(self, method, params, response_model):
-        self.sdk.requests.append((method, params))
-        return response_model.model_validate(self.sdk.responses[method].pop(0))
-
 
 class FakeCodex:
     def __init__(self, config):
@@ -62,7 +53,6 @@ class FakeCodex:
         self.turn_handle = FakeTurn([])
         self.logged_in = True
         self._client = FakeClient(self)
-        self.requests, self.responses = [], {}
 
     async def _ensure_initialized(self):
         pass
@@ -83,12 +73,6 @@ class FakeCodex:
 
     async def login_chatgpt_device_code(self):
         return "login-handle"
-
-    async def thread_resume(self, thread_id, **kwargs):
-        self.resumed = thread_id
-        if getattr(self, "resume_error", None):
-            raise self.resume_error
-        return await self.thread_start(**kwargs)
 
     async def thread_start(self, **kwargs):
         self.thread_args = kwargs
@@ -115,14 +99,6 @@ def test_adapter_configuration_and_lifecycle(config, monkeypatch):
     assert sdk.config.config_overrides == (
         'mcp_servers.todo.url="http://127.0.0.1:8000/mcp/"',
         'mcp_servers.todo.default_tools_approval_mode="approve"',
-        "sandbox_workspace_write.writable_roots="
-        + json.dumps(
-            [
-                str((config.data_dir / "agent").resolve()),
-                str((config.data_dir / "agent-env").resolve()),
-            ]
-        ),
-        "sandbox_workspace_write.network_access=true",
         'web_search="live"',
     )
     tools = str((config.data_dir / "agent-env" / "py" / "bin").resolve())
@@ -252,188 +228,3 @@ def test_restarts_app_server_after_transport_closed(monkeypatch, tmp_path):
     adapter = codex_adapter.CodexAdapter(Config(data_dir=tmp_path))
     assert asyncio.run(adapter.account()) == ("waiting_auth", None)
     assert len(instances) == 2
-
-
-@pytest.mark.parametrize("fail", [False, True])
-def test_resume_and_fallback(config, monkeypatch, fail):
-    monkeypatch.setattr(module, "AsyncCodex", FakeCodex)
-    adapter = module.CodexAdapter(config)
-    sdk = adapter.codex
-    if fail:
-        sdk.resume_error = RuntimeError("expired thread")
-    events = []
-    outcome = asyncio.run(
-        adapter.run_turn(
-            config.data_dir,
-            "execute instructions",
-            "feedback",
-            {},
-            events.append,
-            lambda: False,
-            thread_id="previous",
-            sandbox=module.Sandbox.workspace_write,
-            effort="high",
-        )
-    )
-    assert sdk.resumed == "previous" and outcome.thread_id == "thread-123"
-    assert sdk.thread_args == {
-        "cwd": str(config.data_dir),
-        "sandbox": module.Sandbox.workspace_write,
-        "approval_mode": module.ApprovalMode.deny_all,
-        "developer_instructions": "execute instructions",
-    }
-    assert sdk.turn_args == (
-        "thread-123",
-        "feedback",
-        {
-            "effort": "high",
-            "outputSchema": {},
-            "sandboxPolicy": {
-                "type": "workspaceWrite",
-                "networkAccess": True,
-                "writableRoots": adapter.roots,
-            },
-        },
-    )
-    assert len(events) == int(fail)
-    if fail:
-        assert set(events[0]) == {"ts", "method", "payload"}
-        assert events[0]["method"] == "runner/threadRestarted"
-        assert events[0]["payload"] == {"previous": "previous"}
-
-
-def test_resume_transport_error_retries_without_fallback(config, monkeypatch):
-    instances = []
-
-    class ReconnectingCodex(FakeCodex):
-        def __init__(self, config):
-            super().__init__(config)
-            instances.append(self)
-            if len(instances) == 1:
-                self.resume_error = module.TransportClosedError("closed")
-
-    monkeypatch.setattr(module, "AsyncCodex", ReconnectingCodex)
-    adapter = module.CodexAdapter(config)
-    events = []
-    asyncio.run(
-        adapter.run_turn(
-            config.data_dir,
-            "",
-            "",
-            {},
-            events.append,
-            lambda: False,
-            thread_id="previous",
-        )
-    )
-    assert len(instances) == 2 and instances[0].closed
-    assert instances[1].resumed == "previous" and not events
-
-
-def test_projects(config, monkeypatch):
-    monkeypatch.setattr(module, "AsyncCodex", FakeCodex)
-    adapter = module.CodexAdapter(config)
-    sdk = adapter.codex
-    other = {"id": "p0", "metadata": {}}
-    mine = {"id": "p1", "metadata": {"pd_task_id": "task-1"}}
-    sdk.responses["project/list"] = [
-        {"data": [other], "nextCursor": "c1"},
-        {"data": [mine], "nextCursor": None},
-        {"data": [other, mine]},
-    ]
-    root = config.data_dir / "agent" / "tasks" / "task-2"
-    assert asyncio.run(adapter.ensure_project("task-1", "报告", root)) == "p1"
-    assert sdk.requests == [("project/list", {"cursor": None}), ("project/list", {"cursor": "c1"})]
-    sdk.responses["project/create"] = [{"project": {"id": "p2"}}]
-    assert asyncio.run(adapter.ensure_project("task-2", "报告", root)) == "p2"
-    method, body = sdk.requests[-1]
-    assert method == "project/create" and body["idempotencyKey"].startswith("pd-task-task-2-")
-    assert body["roots"] == [{"path": str(root.resolve())}]
-    assert (body["name"], body["metadata"]) == ("报告", {"pd_task_id": "task-2"})
-
-    outcome = asyncio.run(
-        adapter.run_turn(
-            config.data_dir,
-            "instructions",
-            "go",
-            {},
-            lambda event: None,
-            lambda: False,
-            sandbox=module.Sandbox.workspace_write,
-            project_id="p2",
-        )
-    )
-    assert outcome.thread_id == "thread-in-project"
-    assert sdk.project_thread == {
-        "cwd": str(config.data_dir),
-        "sandbox": "workspace-write",
-        "approvalPolicy": "never",
-        "developerInstructions": "instructions",
-        "projectId": "p2",
-    }
-
-
-def test_daemon_mode_connects_through_the_bridge(config, monkeypatch):
-    monkeypatch.setattr(module, "AsyncCodex", FakeCodex)
-    config.codex_home = config.data_dir / "codex"
-    config.codex_daemon = True
-    launch = module.CodexAdapter(config).codex.config.launch_args_override
-    socket = str(config.codex_home.resolve() / "app-server-control" / "app-server-control.sock")
-    assert launch[1:] == ("-m", "app.runner.codex_bridge", socket)
-
-
-def test_daemon_command(config, monkeypatch):
-    from app.runner import daemon
-
-    config.codex_home = config.data_dir / "codex"
-    args = daemon.command(config)
-    assert args[-3:] == ["app-server", "--listen", "unix://"]
-    assert args[1::2][: len(daemon.codex_overrides(config))] == ["--config"] * 5
-    calls = []
-    monkeypatch.setattr(daemon, "config", config)
-    monkeypatch.setattr(daemon.os, "execve", lambda *call: calls.append(call))
-    daemon.main()
-    path, argv, env = calls[0]
-    assert path == argv[0] == args[0] and env["CODEX_HOME"] == str(config.codex_home.resolve())
-
-
-def test_bridge_relays_lines_and_frames():
-    import os
-    import shutil
-    import subprocess
-    import sys
-    import tempfile
-
-    from websockets.asyncio.server import unix_serve
-
-    # pytest's tmp_path is too long for a unix socket on macOS.
-    folder = tempfile.mkdtemp(prefix="pd")
-    socket = os.path.join(folder, "s.sock")
-
-    async def scenario():
-        async def echo(ws):
-            async for message in ws:
-                await ws.send(json.dumps({"echo": json.loads(message)}))
-
-        async with unix_serve(echo, socket):
-            proc = await asyncio.create_subprocess_exec(
-                sys.executable,
-                "-m",
-                "app.runner.codex_bridge",
-                socket,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                cwd=os.getcwd(),
-            )
-            proc.stdin.write(b'{"id": 1}\n\n{"id": 2}\n')
-            await proc.stdin.drain()
-            lines = [json.loads(await proc.stdout.readline()) for _ in range(2)]
-            proc.stdin.close()
-            await asyncio.wait_for(proc.wait(), 5)
-            return lines, proc.returncode
-
-    try:
-        lines, code = asyncio.run(scenario())
-    finally:
-        shutil.rmtree(folder)
-    assert lines == [{"echo": {"id": 1}}, {"echo": {"id": 2}}] and code == 0

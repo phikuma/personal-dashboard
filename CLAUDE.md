@@ -28,8 +28,8 @@ npm run build                          # tsc -b + vite build；前端没有单�
 ## 结构与约定
 
 **两个进程，同一份代码和 SQLite（WAL）**：
-- `app`（`app/main.py`）：FastAPI，`/api/v1/*`、`/mcp`（给 agent 的 todo 工具）、`/ics/{token}.ics`、托管前端构建产物。APScheduler 在进程内，所以**只能单个 uvicorn worker**。
-- `runner`（`app/runner/`，`python -m app.runner`）：从 `agent_runs` 领任务、驱动 Codex、回写结果。生产上经 `codex_bridge` 连到常驻的 `pd-codex` app-server（`app/runner/daemon.py`）。
+- `app`（`app/main.py`）：FastAPI，`/api/v1/*`、`/mcp`（给 agent 的只读 todo 工具）、`/ics/{token}.ics`、托管前端构建产物。APScheduler 在进程内，所以**只能单个 uvicorn worker**。
+- `runner`（`app/runner/`，`python -m app.runner`）：从 `agent_runs` 领任务、驱动 Codex、回写结果。它通过 SDK 自己启动唯一的 Codex app-server（`PD_CODEX_HOME`），没有常驻的 `pd-codex`。
 
 **后端分层**：`api/`（薄路由，`DB` 依赖来自 `api/deps.py`）→ `services/`（业务逻辑，MCP 和 API 共用）→ `models/`（SQLAlchemy 2，同步）；`schemas/` 是 Pydantic 入参出参。
 - OpenAPI 的 operationId 就是路由函数名（`generate_unique_id_function=lambda route: route.name`），**路由函数名全局唯一**，改名会改变前端生成的类型。
@@ -40,12 +40,12 @@ npm run build                          # tsc -b + vite build；前端没有单�
 - 迁移在 `alembic/versions/`，新迁移接在当前 head 之后；涉及数据搬迁的迁移配一个 `tests/test_*_migration.py`。
 
 **Agent / Codex**：
-- 只通过 `app/runner/codex_adapter.py` 使用 Codex。它调用了 SDK 内部的 `_start_turn`，`openai-codex` 版本靠 `uv.lock` 锁定，升级时要跑 `test_codex_adapter.py`。
-- app-server 的启动参数在 `codex_settings.py`；改它、`daemon.py` 或 `uv.lock` 会让部署重启 `pd-codex`，打断桌面客户端里的对话。
+- agent 只读：完善单条任务（`refine`）和全库的知识层、周报（`knowledge` / `report`）。每次新开 thread，每个 turn 都是只读沙箱加联网。不再有交给 Agent、定时 agent、git 快照（M5 已撤掉，§9.10）。
+- 只通过 `app/runner/codex_adapter.py` 使用 Codex，app-server 的环境变量和 `-c` 配置（`codex_env`、`codex_overrides`）也在这里。它调用了 SDK 内部的 `_start_turn`，`openai-codex` 版本靠 `uv.lock` 锁定，升级时要跑 `test_codex_adapter.py`。
 - `app/runner/prompts.py` 里提示词和 output schema 的措辞是产品内容，不要顺手改写（ruff 的 E501 只在这个文件关闭）。
-- MCP 工具不能把任务标记完成或删除，完成必须由用户验收（§9.6）。
+- MCP 只读（§9.6）：agent 不写任务数据，也不写文件；完善结果由 runner 写回任务，全库 Agent 的结果由 runner 写数据库和 `agent/global/`。
 - 测试注入假 adapter，**不要在测试里访问真实 Codex**；也不要复制或共用 `auth.json` / `CODEX_HOME`（refresh token 会互相作废，§9.8）。
-- `deploy/agent-home/AGENTS.md` 是服务器上 agent 的长期指令，不是给本仓库开发用的。
+- `deploy/agent-home/AGENTS.md` 是服务器上 agent 的长期指令，不是给本仓库开发用的。runner 只补缺少的文件，改了它要手动替换服务器上的 `data/agent/AGENTS.md`。
 
 **测试**：`tests/conftest.py` 用 `tmp_path` 建独立 SQLite（`Base.metadata.create_all`，不走迁移），关闭调度器；用 `api` fixture 发请求（`api.post("/tasks", ...)`，自动断言状态码）。调度相关逻辑直接调用函数测，HTTP 用 mock。
 

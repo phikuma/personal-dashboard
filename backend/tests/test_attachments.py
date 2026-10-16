@@ -1,6 +1,5 @@
 import json
 
-import pytest
 from sqlalchemy import event, select
 
 from app.mcp import TodoTools
@@ -79,8 +78,7 @@ def test_attachment_crud_counts_trash_restore_and_cascade(api, client, config, f
         assert list(db.scalars(select(TaskAttachment))) == []
 
 
-@pytest.mark.parametrize("kind", ["refine", "execute", "scheduled"])
-def test_runner_prompts_have_live_absolute_attachment_paths(api, config, factory, kind):
+def test_runner_prompts_have_live_absolute_attachment_paths(api, config, factory):
     task = api.task("任务标题", content="任务正文")
     file = indexed(api, config, "报告.md")
     folder = indexed(api, config, "资料", directory=True)
@@ -90,14 +88,14 @@ def test_runner_prompts_have_live_absolute_attachment_paths(api, config, factory
         api.post(url, file_id=row["id"])
     api.post("/drive/delete", paths=["hidden"])
     with factory() as db:
-        run = AgentRun(task_id=task["id"], kind=kind, occurrence="2026-09-28")
+        run = AgentRun(task_id=task["id"], kind="refine")
         db.add(run)
         db.commit()
         run_id = run.id
     runner = Runner(factory, config, adapter=object())
-    _, prompt, returned_kind, _, _ = runner.prepare(run_id)
+    returned_task, prompt = runner.prepare(run_id)
     root = (config.data_dir / "drive").resolve()
-    assert returned_kind == kind
+    assert returned_task == task["id"]
     assert f"云盘在 {root}，你可以直接读取里面的文件（只读）。" in prompt
     assert f"- 附件：\n  - {root / '报告.md'}\n  - {root / '资料'}" in prompt
     assert "hidden" not in prompt

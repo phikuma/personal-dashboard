@@ -17,8 +17,7 @@ router = APIRouter(tags=["tasks"])
 def get_tasks(
     db: DB,
     list_id: str | None = None,
-    view: Literal["inbox", "today", "tomorrow", "next7", "completed", "trash", "agent"]
-    | None = None,
+    view: Literal["inbox", "today", "tomorrow", "next7", "completed", "trash"] | None = None,
     tag_id: str | None = None,
     q: str | None = None,
     status: Literal["open", "done", "all"] = "open",

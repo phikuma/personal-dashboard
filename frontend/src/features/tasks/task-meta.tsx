@@ -1,4 +1,4 @@
-import { BotIcon, ListChecksIcon, PaperclipIcon, RepeatIcon, TextIcon } from "lucide-react"
+import { ListChecksIcon, PaperclipIcon, RepeatIcon, TextIcon } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 import { DueLabel } from "@/components/task/due-label"
@@ -15,14 +15,6 @@ export function TaskMeta({ task, listName, className, compact }: Props) {
 
   return (
     <div className={cn("flex items-center gap-2 text-xs text-muted-foreground", className)}>
-      {(task.agent_state || (task.assignee === "agent" && task.repeat_rule)) && (
-        <BotIcon
-          className={cn(
-            "size-3.5",
-            task.agent_state === "awaiting_review" && "text-primary",
-          )}
-        />
-      )}
       {task.content && <TextIcon className="size-3.5" />}
       {task.repeat_rule && <RepeatIcon className="size-3.5" />}
       {task.attachment_count > 0 && <PaperclipIcon className="size-3.5" />}

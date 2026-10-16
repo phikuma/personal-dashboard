@@ -16,11 +16,8 @@ def roots(tasks):
 @router.get("/counts", response_model=Counts)
 def get_view_counts(db: DB):
     return Counts(
-        agent=sum(
-            task.agent_state == "awaiting_review" for task in roots(query_tasks(db, view="agent"))
-        ),
         **{
             view: len(roots(query_tasks(db, view=view)))
             for view in ("inbox", "today", "tomorrow", "next7")
-        },
+        }
     )

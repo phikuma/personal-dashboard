@@ -61,8 +61,6 @@ class AgentRun(Entity, Base):
     thread_id: Mapped[str | None]
     error: Mapped[str | None] = mapped_column(Text)
     cancel_requested: Mapped[bool] = mapped_column(default=False)
-    commit_before: Mapped[str | None]
-    commit_after: Mapped[str | None]
     started_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
 

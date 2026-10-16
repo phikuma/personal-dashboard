@@ -38,7 +38,7 @@ sudo -iu pd
 curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
 
-确认 Codex 沙箱能用（agent 执行任务时靠它限制写权限）：
+确认 Codex 沙箱能用（agent 的命令都在只读沙箱里运行，靠它挡住写入）：
 
 ```sh
 bwrap --unshare-user --ro-bind / / true && echo ok
@@ -73,14 +73,13 @@ sudo cp /srv/pd/deploy/app.env.example /etc/pd/app.env
 sudo chown root:pd /etc/pd/app.env && sudo chmod 640 /etc/pd/app.env
 sudo nano /etc/pd/app.env           # 填 PD_PUBLIC_BASE_URL；PD_CODEX_HOME 保持默认即可
 
-sudo cp /srv/pd/deploy/systemd/pd-{app,runner,codex}.service /etc/systemd/system/
+sudo cp /srv/pd/deploy/systemd/pd-{app,runner}.service /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable pd-app pd-runner pd-codex
+sudo systemctl enable pd-app pd-runner
 
 # 允许 pd 用户在部署脚本里重启服务
 sudo tee /etc/sudoers.d/pd-deploy <<'EOF'
 pd ALL=(root) NOPASSWD: /usr/bin/systemctl restart pd-app pd-runner
-pd ALL=(root) NOPASSWD: /usr/bin/systemctl restart pd-codex
 EOF
 sudo chmod 440 /etc/sudoers.d/pd-deploy
 ```
@@ -129,68 +128,18 @@ sudo -iu pd /srv/pd/deploy/deploy.sh
 
 ## 7. Agent（Codex 登录）
 
-Codex 程序随后端依赖安装，不需要另外安装 Codex CLI。`pd-codex` 服务跑一个常驻的 Codex 进程（`PD_CODEX_DAEMON=true` 时），`pd-runner` 和桌面版都连它；`pd-runner` 负责排队、快照和写回结果。
+Codex 程序随后端依赖安装，不需要另外安装 Codex CLI。`pd-runner` 自己启动 Codex 进程，负责排队和写回结果。agent 只读：完善任务、维护总览和写周报，不改待办，也不写文件（ARCHITECTURE.md §9）。
 
 1. 打开应用的「设置 → Agent」，确认 runner 显示「在线」。
 2. 第一次使用时 Codex 状态是「未登录」，点「登录 Codex」，页面会显示一个验证链接和验证码。
 3. 在任意能访问 OpenAI 的设备上打开链接、输入验证码，用你的 ChatGPT 账号完成授权。
 4. 页面显示「已登录」后，就可以在任务详情里点「让 Agent 完善」（✨ 按钮）了。
 
-登录凭据保存在 `PD_CODEX_HOME`（默认 `/srv/pd/data/codex`）。**不要从其他机器复制 `auth.json` 过来，也不要从备份恢复这个目录**：refresh token 只能用一次，两边共用会互相作废（见 ARCHITECTURE.md §9.8）。以后如果掉线，runner 会通过 Bark 提醒你，回到设置页重新登录即可。
+登录凭据保存在 `PD_CODEX_HOME`（默认 `/srv/pd/data/codex`）。**不要从其他机器复制 `auth.json` 过来，也不要从备份恢复这个目录**：refresh token 只能用一次，两边共用会互相作废（见 ARCHITECTURE.md §9.8）。同样的原因，服务器上只能有 `pd-runner` 这一个 Codex 进程。以后如果掉线，runner 会通过 Bark 提醒你，回到设置页重新登录即可。
 
 如果服务器配置了 HTTP 代理，runner 已经为 `127.0.0.1` 设置了 `NO_PROXY`，本机的 MCP 请求不会走代理。
 
-**交给 Agent**：在任务菜单里点「交给 Agent…」，它在 `/srv/pd/data/agent/tasks/<任务 id>/` 里工作（这个文件夹同时是一个 Codex 项目），只能写 `data/agent/` 和 `data/agent-env/`，命令可以联网。每次运行前后 runner 会在 `data/agent` 里各提交一次 git 快照，验收时看到的 diff 就来自这里；要回滚某次运行，直接在这个仓库里 `git revert` 对应的提交。
-
-第一次执行前确认沙箱可用：`journalctl -u pd-runner` 里不应该有 Codex 关于 sandbox / bubblewrap 的警告。Ubuntu 23.10 及以后默认限制非特权 user namespace，如果执行一开始就报权限错误，参考 ARCHITECTURE.md §9.7。
-
-**定时 agent**：重复任务在详情菜单里选「交给 Agent 定时执行」（或者快速添加时带上 `@agent`），到期时 app 的调度器会自动排一次运行，跑完推进到下一次并用 Bark 推送结果。
-
-### 在 ChatGPT 桌面版里接着做
-
-交给 Agent 的任务可以在 Mac 上的 ChatGPT 桌面版（Codex）里打开，接着和它对话（ARCHITECTURE.md §9.10）。桌面版通过 SSH 以 `pd` 用户登录服务器。
-
-服务器上（一次）：
-
-```sh
-# runner 改为连接共用的 Codex 进程。从 app.env.example 新建的 app.env 里已经有
-# PD_CODEX_DAEMON=true；更早建的 app.env 没有这一行，用下面这句补上
-sudo grep -q '^PD_CODEX_DAEMON=' /etc/pd/app.env || echo 'PD_CODEX_DAEMON=true' | sudo tee -a /etc/pd/app.env
-sudo systemctl enable --now pd-codex
-sudo systemctl restart pd-runner
-
-# SSH 进来的 codex 找到同一个进程和同一份登录
-sudo -u pd ln -sfn /srv/pd/data/codex /home/pd/.codex
-sudo ln -sf /srv/pd/backend/.venv/lib/python3.12/site-packages/codex_cli_bin/bin/codex /usr/local/bin/codex
-
-# 放行 Mac 上专用密钥的公钥（下面 Mac 部分第 1 步生成的 ~/.ssh/pd_codex.pub）
-sudo -u pd mkdir -p -m 700 /home/pd/.ssh
-echo 'ssh-ed25519 AAAA… pd-codex desktop' | sudo -u pd tee -a /home/pd/.ssh/authorized_keys
-```
-
-`/home/pd/.codex` 已经存在的话，先确认里面没有要保留的东西再替换。
-
-Mac 上：
-
-1. 生成一把专用密钥，`~/.ssh/config` 里加一段：
-
-   ```sh
-   ssh-keygen -t ed25519 -N "" -C "pd-codex desktop" -f ~/.ssh/pd_codex
-   ```
-
-   ```
-   Host pd
-     HostName 43.167.175.30
-     User pd
-     IdentityFile ~/.ssh/pd_codex
-     IdentitiesOnly yes
-   ```
-
-   `ssh pd codex --version` 能打印版本号就说明通了。
-2. ChatGPT 桌面版「设置 → Connections」添加 SSH 主机 `pd`。
-3. 在项目列表里打开和任务同名的项目，就能看到 agent 开工的那段对话。
-
-验证清单见 ARCHITECTURE.md §9.10「还要你用桌面版验证」。
+第一次完善前确认沙箱可用：`journalctl -u pd-runner` 里不应该有 Codex 关于 sandbox / bubblewrap 的警告。只读沙箱同样依赖 bubblewrap，如果运行一开始就报权限错误，回到第 2 节检查 `bwrap`，另见 ARCHITECTURE.md §9.7。
 
 ## 8. 备份（→ R2）
 
@@ -248,6 +197,48 @@ sudo systemctl enable --now pd-backup.timer
 sudo -iu pd /srv/pd/deploy/deploy.sh
 ```
 
+### 停用 pd-codex
+
+只针对跑过 M5 版本（有 `pd-codex` 服务、桌面版接力）的服务器，升级时做一次，**在运行 `deploy.sh` 之前**。现在 runner 自己启动 Codex，`pd-codex` 再跑着的话，两个进程共用一份登录会互相作废（ARCHITECTURE.md §9.8），所以新的 `deploy.sh` 在 `git pull` 之后发现它还在运行会直接退出。
+
+先手动拉代码：下面要用到新的 `pd-runner.service` 和 AGENTS.md，而磁盘上旧版的 `deploy.sh` 还会去重启 `pd-codex`，不要用它来拉。
+
+```sh
+# 1. 拉新代码，先不重启任何服务
+sudo -iu pd git -C /srv/pd pull --ff-only
+
+# 2. 停用并删除 pd-codex，换上不再依赖它的 pd-runner.service
+sudo systemctl disable --now pd-codex
+sudo rm /etc/systemd/system/pd-codex.service
+sudo cp /srv/pd/deploy/systemd/pd-runner.service /etc/systemd/system/
+sudo systemctl daemon-reload
+
+# 3. app.env 去掉 PD_CODEX_DAEMON；sudoers 去掉重启 pd-codex 的那一行
+sudo sed -i '/^PD_CODEX_DAEMON=/d' /etc/pd/app.env
+echo 'pd ALL=(root) NOPASSWD: /usr/bin/systemctl restart pd-app pd-runner' | sudo tee /etc/sudoers.d/pd-deploy
+
+# 4. 换上只读版的 agent 守则（runner 只补缺少的文件，不会覆盖已有的）
+sudo -u pd cp /srv/pd/deploy/agent-home/AGENTS.md /srv/pd/data/agent/AGENTS.md
+
+# 5. 照常部署：迁移、构建、重启 pd-app 和 pd-runner
+sudo -iu pd /srv/pd/deploy/deploy.sh
+```
+
+- 第 2 步之后、第 5 步之前，旧的 runner 连不上 Codex，运行会失败；部署完在界面上重试即可。迁移会取消还在排队或运行的「交给 Agent」和定时运行。
+- 第 4 步：`data/agent/AGENTS.md` 自己改过的话，不要直接覆盖，对照新版手动合并（新版去掉了 `memory/`、`tools/`、接力与交付，改成只读）。
+- 任务目录里的 `HANDOFF.md`、`NOTES.md` 和产出文件会留着，在云盘的「Agent」根目录能看到。
+
+桌面版接力用的访问也可以一并清掉（可选）：
+
+```sh
+# 服务器上
+sudo rm /home/pd/.codex          # 指向 data/codex 的符号链接
+sudo rm /usr/local/bin/codex     # 指向 venv 里 codex 的符号链接
+sudo -u pd sed -i '/pd-codex desktop/d' /home/pd/.ssh/authorized_keys
+```
+
+Mac 上：删掉 `~/.ssh/config` 里的 `Host pd` 一段和 `~/.ssh/pd_codex`、`~/.ssh/pd_codex.pub`，ChatGPT 桌面版「设置 → Connections」里移除这台主机。
+
 ## 排障
 
 | 现象 | 排查 |
@@ -256,5 +247,6 @@ sudo -iu pd /srv/pd/deploy/deploy.sh
 | 浏览器显示 502 / 1033 | `curl 127.0.0.1:8000` 能不能通；cloudflared 的主机名是否指向 `127.0.0.1:8000` |
 | 页面能打开但接口失败，控制台报 CORS | Access 会话过期，刷新页面重新登录 |
 | 收不到提醒 | 设置页「测试」能否收到；`journalctl -u pd-app` 里有没有 `Bark reminder failed` |
-| 设置页显示 runner 离线 | `journalctl -u pd-runner -n 50`；开了 `PD_CODEX_DAEMON` 的话，再看 `journalctl -u pd-codex -n 50` |
+| 设置页显示 runner 离线 | `journalctl -u pd-runner -n 50` |
+| 部署脚本报 pd-codex is still running | 按上面「停用 pd-codex」做一遍 |
 | 让 Agent 完善后一直排队 | runner 是否在线、Codex 是否已登录（设置 → Agent） |

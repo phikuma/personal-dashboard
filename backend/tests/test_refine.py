@@ -55,7 +55,7 @@ def test_fills_empty_fields(api, factory):
         True,
         "2026-10-03",
     )
-    assert current["tag_ids"] == [work["id"]] and current["assignee"] == "me"
+    assert current["tag_ids"] == [work["id"]]
     block = (
         "—— Agent 补充 9/29 ——\n背景：上季度的模板在云盘\n"
         "相关任务：\n- 收集数据（前置）：要先有数据"
@@ -174,13 +174,3 @@ def test_runner_replaces_previous_block_and_survives_apply_errors(
     with factory() as db:
         assert db.get(AgentRun, failed["id"]).finished_at is not None
         assert "第二次" in db.get(Task, task["id"]).content
-
-
-def test_handoff_advice_is_kept_and_optional(api, factory):
-    task = api.task("任务")
-    advice = {"suggested": True, "reason": "要写一份报告"}
-    with factory() as db:
-        result = apply_refine(db, db.get(Task, task["id"]), output(handoff=advice), None, DAY)
-    assert result.handoff.model_dump() == advice
-    old = {key: value for key, value in RESULT.items() if key != "handoff"}
-    assert RefineOutput.model_validate(old).handoff is None

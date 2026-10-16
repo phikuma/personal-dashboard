@@ -9,7 +9,6 @@ import { ReviewPage } from "@/pages/review-page"
 import { TopicPage } from "@/pages/topic-page"
 import { SettingsPage } from "@/pages/settings-page"
 import {
-  AgentPage,
   CompletedPage,
   DateViewPage,
   InboxPage,
@@ -40,7 +39,6 @@ export const router = createBrowserRouter([
       { path: "overview", element: <OverviewPage /> },
       { path: "topics/:topicId", element: <TopicPage /> },
       { path: "review", element: <ReviewPage /> },
-      { path: "agent", element: <AgentPage /> },
       { path: "tasks/:taskId", element: <TaskRedirect /> },
       { path: "settings", element: <SettingsPage /> },
       { path: "*", element: <Navigate to="/today" replace /> },

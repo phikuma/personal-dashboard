@@ -15,7 +15,6 @@ import { useCreateSection, useLists, useSections, useUpdateList } from "@/featur
 import { useTags } from "@/features/tags/api"
 import { useEmptyTrash, useTasks, type SmartView, type TaskScope } from "@/features/tasks/api"
 import { KanbanBoard } from "@/features/tasks/kanban-board"
-import { TaskCard } from "@/features/tasks/task-card"
 import { QuickAdd } from "@/features/tasks/quick-add"
 import { TaskDetail } from "@/features/tasks/task-detail"
 import { PlainTaskList, SortableTaskList } from "@/features/tasks/task-list"
@@ -123,7 +122,6 @@ const VIEW_TITLES: Record<SmartView, string> = {
   next7: "最近 7 天",
   completed: "已完成",
   trash: "回收站",
-  agent: "Agent",
 }
 
 /** Today / tomorrow / next 7 days: grouped by date, not draggable. */
@@ -282,66 +280,6 @@ export function CompletedPage() {
         <PlainTaskList tasks={tasks} selectedId={selectedId} onSelect={select} showListName keepOrder />
       ) : (
         <Empty>还没有完成的任务</Empty>
-      )}
-    </PageFrame>
-  )
-}
-
-const AGENT_COLUMNS: { key: string; label: string; hint: string }[] = [
-  { key: "executing", label: "执行中", hint: "Agent 正在执行" },
-  { key: "awaiting_review", label: "待验收", hint: "Agent 做完或交回了，等你验收" },
-]
-
-/** Tasks handed to the agent, one column per agent state. Read-only: states move by actions. */
-export function AgentPage() {
-  const { data: tasks = [], isLoading } = useTasks({ kind: "view", view: "agent" })
-  const [selectedId, select] = useSelectedTask()
-  const roots = tasks.filter((t) => !t.parent_id)
-  const columns = [
-    ...AGENT_COLUMNS.map((col) => ({ ...col, optional: false, cards: roots.filter((t) => t.agent_state === col.key) })),
-    {
-      key: "idle",
-      label: "已指派",
-      hint: "",
-      optional: true,
-      cards: roots.filter((t) => !t.agent_state && !t.repeat_rule),
-    },
-    {
-      key: "scheduled",
-      label: "定时执行",
-      hint: "",
-      optional: true,
-      cards: roots.filter((t) => !t.agent_state && t.repeat_rule),
-    },
-  ]
-
-  return (
-    <PageFrame title="Agent" fullBleed>
-      {isLoading ? (
-        <div className="px-3 sm:px-6">
-          <Loading />
-        </div>
-      ) : (
-        <div className="flex h-full items-start gap-3 overflow-x-auto px-3 pb-4 max-sm:snap-x max-sm:snap-mandatory sm:px-6">
-          {columns.map(({ key, label, hint, optional, cards }) => {
-            if (optional && cards.length === 0) return null
-            return (
-              <div key={key} className="flex max-h-full w-[85vw] shrink-0 snap-center flex-col rounded-xl bg-muted/60 sm:w-72">
-                <div className="flex h-10 shrink-0 items-center gap-2 px-3">
-                  <span className="text-sm font-medium">{label}</span>
-                  <span className="text-xs text-muted-foreground">{cards.length}</span>
-                </div>
-                <div className="flex min-h-16 flex-col gap-2 overflow-y-auto px-2 pb-2">
-                  {cards.length ? (
-                    cards.map((t) => <TaskCard key={t.id} task={t} selected={selectedId === t.id} onSelect={() => select(t.id)} />)
-                  ) : (
-                    <p className="px-1 py-3 text-xs text-muted-foreground">{hint}</p>
-                  )}
-                </div>
-              </div>
-            )
-          })}
-        </div>
       )}
     </PageFrame>
   )

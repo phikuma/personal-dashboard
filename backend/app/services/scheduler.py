@@ -48,12 +48,6 @@ def purge_trash(session_factory, config=None):
         drive.cleanup(db)
 
 
-def agent_schedule_tick(session_factory):
-    with session_factory() as db:
-        for task_id in agent.enqueue_scheduled(db):
-            logger.info("Queued scheduled agent run for task %s", task_id)
-
-
 def drive_reconcile(session_factory, config):
     try:
         with session_factory() as db:
@@ -70,14 +64,6 @@ def start_scheduler(session_factory, config):
         "interval",
         seconds=60,
         args=[session_factory, config],
-        max_instances=1,
-        coalesce=True,
-    )
-    scheduler.add_job(
-        agent_schedule_tick,
-        "interval",
-        seconds=60,
-        args=[session_factory],
         max_instances=1,
         coalesce=True,
     )

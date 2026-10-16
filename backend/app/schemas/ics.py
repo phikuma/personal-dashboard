@@ -1,5 +1,4 @@
 from datetime import datetime
-from typing import Literal
 
 from pydantic import Field
 
@@ -9,7 +8,6 @@ from app.schemas.common import EntityOut, Input, Name
 class IcsFilters(Input):
     list_ids: list[str] = []
     tag_ids: list[str] = []
-    assignee: Literal["me", "agent"] | None = None
     include_done: bool = False
 
 

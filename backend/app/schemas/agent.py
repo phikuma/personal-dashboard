@@ -1,9 +1,9 @@
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import ConfigDict, field_validator
+from pydantic import ConfigDict
 
-from app.schemas.common import EntityOut, Input, Output
+from app.schemas.common import EntityOut, Output
 
 RunStatus = Literal["queued", "running", "waiting_auth", "succeeded", "failed", "cancelled"]
 AuthState = Literal["unknown", "ok", "waiting_auth"]
@@ -43,12 +43,6 @@ class RelatedIn(Output):
     reason: str
 
 
-class Handoff(Output):
-    model_config = ConfigDict(extra="forbid")
-    suggested: bool
-    reason: str
-
-
 class RefineOutput(Output):
     """What Codex returns for a `refine` run (REFINE_SCHEMA)."""
 
@@ -62,8 +56,6 @@ class RefineOutput(Output):
     subtasks: list[str]
     questions: list[str]
     notes: str
-    # Results from before M5 have no handoff advice.
-    handoff: Handoff | None = None
 
 
 class Related(RelatedIn):
@@ -87,8 +79,8 @@ class RefineResult(RefineOutput):
 
 
 class ExecuteResult(Output):
-    """A scheduled run's structured output (EXECUTE_SCHEMA), or a hand-over reply the runner
-    summarised: those have no outcome unless they delivered something."""
+    """Result of the old hand-over (`execute`, `followup`, `deliver`) and `scheduled` runs,
+    kept readable in run history."""
 
     model_config = ConfigDict(extra="forbid")
     summary: str
@@ -117,36 +109,6 @@ class ReportResult(Output):
     report_id: str
 
 
-class AgentExecuteIn(Input):
-    message: str | None = None
-
-
-class AgentFollowupIn(Input):
-    message: str
-
-    @field_validator("message")
-    @classmethod
-    def nonempty_message(cls, value):
-        if not value.strip():
-            raise ValueError("追问内容不能为空")
-        return value.strip()
-
-
-class DiffFile(Output):
-    path: str
-    old_path: str | None
-    status: Literal["added", "modified", "deleted", "renamed"]
-    additions: int
-    deletions: int
-    binary: bool
-
-
-class RunDiff(Output):
-    files: list[DiffFile]
-    patch: str
-    truncated: bool
-
-
 class KnowledgeProgress(Output):
     stage: Literal["extract", "merge", "assign", "summarize"]
     done: int
@@ -169,8 +131,6 @@ class AgentRunOut(EntityOut):
     thread_id: str | None
     error: str | None
     cancel_requested: bool
-    commit_before: str | None
-    commit_after: str | None
     started_at: datetime | None
     finished_at: datetime | None
 

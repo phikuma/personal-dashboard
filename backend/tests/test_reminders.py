@@ -98,7 +98,6 @@ def test_scheduler_configuration(factory, config):
     try:
         assert {job.func.__name__ for job in scheduler.get_jobs()} == {
             "reminder_tick",
-            "agent_schedule_tick",
             "purge_trash",
             "drive_reconcile",
             "knowledge_tick",

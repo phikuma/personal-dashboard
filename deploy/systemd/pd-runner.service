@@ -1,7 +1,7 @@
 [Unit]
 Description=Personal Dashboard agent runner (Codex)
-After=network-online.target pd-app.service pd-codex.service
-Wants=network-online.target pd-codex.service
+After=network-online.target pd-app.service
+Wants=network-online.target
 
 [Service]
 Type=simple

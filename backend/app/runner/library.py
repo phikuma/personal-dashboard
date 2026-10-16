@@ -4,7 +4,6 @@ import re
 from datetime import date, timedelta
 from zoneinfo import ZoneInfo
 
-from openai_codex import Sandbox
 from sqlalchemy import select
 
 from app.models import AgentRun, Report, Settings, TaskEntity, TaskList, Topic
@@ -95,8 +94,6 @@ class LibraryRun:
                 schema=schema,
                 on_event=self.event,
                 should_cancel=lambda: self.runner.cancelled(self.id),
-                thread_id=None,
-                sandbox=Sandbox.read_only,
                 effort=effort,
             ),
             self.runner.config.agent_turn_timeout,

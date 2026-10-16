@@ -41,7 +41,6 @@ def test_views_local_midnight_and_counts(api, monkeypatch):
         "today": 5,
         "tomorrow": 3,
         "next7": 9,
-        "agent": 0,
     }
     assert len(api.get("/tasks", view="today", q="timed")) == 1
     assert len(api.get("/tasks", view="next7", limit=2)) == 2

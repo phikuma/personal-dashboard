@@ -260,7 +260,6 @@ def run(db, csv_text, dry_run=False):
             status=status,
             priority=PRIORITY.get(row.get("Priority"), 0),
             repeat_from="due",
-            assignee="me",
             created_at=created,
             completed_at=None if status == "open" else stamp(row.get("Completed Time")) or created,
             deleted_at=None,

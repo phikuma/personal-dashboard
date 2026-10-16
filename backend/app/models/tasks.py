@@ -44,10 +44,10 @@ class Task(Entity, Base):
     repeat_from: Mapped[str] = mapped_column(default="due")
     sort_key: Mapped[str]
     completed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    # Unused since the agent stopped taking tasks over; dropping it means rebuilding `tasks`,
+    # which cascades deletes into its children under SQLite's foreign keys.
     assignee: Mapped[str] = mapped_column(default="me")
-    agent_state: Mapped[str | None]
     knowledge_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
-    codex_thread_id: Mapped[str | None]
     estimated_pomos: Mapped[int | None]
     deleted_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), index=True)
     tags: Mapped[list[Tag]] = relationship(secondary=task_tags, lazy="selectin")

@@ -1,14 +1,13 @@
 import asyncio
 import time
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Query, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 
 from app.api.deps import DB
 from app.models import AgentRun
-from app.runner.workspace import run_diff
-from app.schemas.agent import AgentExecuteIn, AgentFollowupIn, AgentRunOut, AgentStatus, RunDiff
+from app.schemas.agent import AgentRunOut, AgentStatus
 from app.services import agent as service
 from app.services.tasks import get
 
@@ -18,26 +17,6 @@ router = APIRouter(tags=["agent"])
 @router.post("/tasks/{id}/agent/refine", response_model=AgentRunOut)
 def refine_task(id: str, db: DB):
     return service.enqueue(db, id)
-
-
-@router.post("/tasks/{id}/agent/execute", response_model=AgentRunOut)
-def execute_task(id: str, body: AgentExecuteIn, db: DB):
-    return service.enqueue(db, id, "execute", body.message)
-
-
-@router.post("/tasks/{id}/agent/followup", response_model=AgentRunOut)
-def followup_task(id: str, body: AgentFollowupIn, db: DB):
-    return service.enqueue(db, id, "followup", body.message)
-
-
-@router.get("/agent/runs/{id}/diff", response_model=RunDiff)
-def get_agent_diff(id: str, db: DB, request: Request):
-    run = get(db, AgentRun, id)
-    if not run.commit_before or not run.commit_after:
-        raise HTTPException(409, "运行快照尚不完整，无法查看差异")
-    return run_diff(
-        request.app.state.config.data_dir / "agent", run.commit_before, run.commit_after
-    )
 
 
 @router.get("/agent/runs", response_model=list[AgentRunOut])

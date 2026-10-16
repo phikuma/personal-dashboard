@@ -51,8 +51,6 @@ def render(db, feed, base):
         query = query.where(Task.list_id.in_(filters.list_ids))
     if filters.tag_ids:
         query = query.where(Task.tags.any(Tag.id.in_(filters.tag_ids)))
-    if filters.assignee:
-        query = query.where(Task.assignee == filters.assignee)
     calendar = Calendar()
     calendar.add("version", "2.0")
     calendar.add("prodid", "-//Personal Dashboard//Tasks//EN")

@@ -82,7 +82,8 @@ def test_analysed_tasks_go_back_to_the_user(tmp_path, monkeypatch):
                         **stamps,
                     ),
                 )
-        command.upgrade(migration, "head")
+        # Up to the last revision that still has the hand-over columns.
+        command.upgrade(migration, "b9d1e4c7a3f2")
         with engine.connect() as connection:
             rows = connection.execute(text("SELECT id, assignee, agent_state FROM tasks"))
             assert {id: (assignee, state) for id, assignee, state in rows} == {

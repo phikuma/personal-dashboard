@@ -131,11 +131,11 @@ def test_ops_are_applied_once(client, api):
 
 
 def test_repeating_task_advances(client, api):
-    task = api.task("daily standup", due_date="2026-10-14", repeat_rule="FREQ=DAILY")
+    task = api.task("daily standup", due_date="2099-10-14", repeat_rule="FREQ=DAILY")
     ops(client, done("dddddddddddddddd", task["id"]))
     after = api.get(f"/tasks/{task['id']}")
     assert after["status"] == "open"
-    assert after["due_date"] == "2026-10-15"
+    assert after["due_date"] == "2099-10-15"
 
 
 def test_status_and_unknown_ops_are_accepted(client, api):

@@ -21,57 +21,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/tasks/{id}/agent/execute": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Execute Task */
-        post: operations["execute_task"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/tasks/{id}/agent/followup": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Followup Task */
-        post: operations["followup_task"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/agent/runs/{id}/diff": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Agent Diff */
-        get: operations["get_agent_diff"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/agent/runs": {
         parameters: {
             query?: never;
@@ -1274,16 +1223,6 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        /** AgentExecuteIn */
-        AgentExecuteIn: {
-            /** Message */
-            message?: string | null;
-        };
-        /** AgentFollowupIn */
-        AgentFollowupIn: {
-            /** Message */
-            message: string;
-        };
         /** AgentRunOut */
         AgentRunOut: {
             /** Id */
@@ -1327,10 +1266,6 @@ export interface components {
             error: string | null;
             /** Cancel Requested */
             cancel_requested: boolean;
-            /** Commit Before */
-            commit_before: string | null;
-            /** Commit After */
-            commit_after: string | null;
             /** Started At */
             started_at: string | null;
             /** Finished At */
@@ -1457,8 +1392,6 @@ export interface components {
             tomorrow: number;
             /** Next7 */
             next7: number;
-            /** Agent */
-            agent: number;
         };
         /**
          * DidaImportResult
@@ -1495,24 +1428,6 @@ export interface components {
             attachments: number;
             /** Warnings */
             warnings: string[];
-        };
-        /** DiffFile */
-        DiffFile: {
-            /** Path */
-            path: string;
-            /** Old Path */
-            old_path: string | null;
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "added" | "modified" | "deleted" | "renamed";
-            /** Additions */
-            additions: number;
-            /** Deletions */
-            deletions: number;
-            /** Binary */
-            binary: boolean;
         };
         /** DriveEntry */
         DriveEntry: {
@@ -1574,8 +1489,8 @@ export interface components {
         };
         /**
          * ExecuteResult
-         * @description A scheduled run's structured output (EXECUTE_SCHEMA), or a hand-over reply the runner
-         *     summarised: those have no outcome unless they delivered something.
+         * @description Result of the old hand-over (`execute`, `followup`, `deliver`) and `scheduled` runs,
+         *     kept readable in run history.
          */
         ExecuteResult: {
             /** Summary */
@@ -1744,13 +1659,6 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
-        /** Handoff */
-        Handoff: {
-            /** Suggested */
-            suggested: boolean;
-            /** Reason */
-            reason: string;
-        };
         /** IcsFeedCreate */
         IcsFeedCreate: {
             /** Name */
@@ -1808,8 +1716,6 @@ export interface components {
              * @default []
              */
             tag_ids?: string[];
-            /** Assignee */
-            assignee?: ("me" | "agent") | null;
             /**
              * Include Done
              * @default false
@@ -2065,7 +1971,6 @@ export interface components {
             questions: string[];
             /** Notes */
             notes: string;
-            handoff: components["schemas"]["Handoff"] | null;
             applied: components["schemas"]["RefineApplied"];
         };
         /** Related */
@@ -2280,15 +2185,6 @@ export interface components {
             /** Runs */
             runs: number;
         };
-        /** RunDiff */
-        RunDiff: {
-            /** Files */
-            files: components["schemas"]["DiffFile"][];
-            /** Patch */
-            patch: string;
-            /** Truncated */
-            truncated: boolean;
-        };
         /** SectionOut */
         SectionOut: {
             /** Id */
@@ -2496,16 +2392,6 @@ export interface components {
              * @enum {string}
              */
             repeat_from?: "due" | "completion";
-            /**
-             * Assignee
-             * @default me
-             * @enum {string}
-             */
-            assignee?: "me" | "agent";
-            /** Agent State */
-            agent_state?: ("executing" | "awaiting_review") | null;
-            /** Codex Thread Id */
-            codex_thread_id?: string | null;
         };
         /** TaskMove */
         TaskMove: {
@@ -2577,15 +2463,6 @@ export interface components {
             sort_key: string;
             /** Completed At */
             completed_at: string | null;
-            /**
-             * Assignee
-             * @enum {string}
-             */
-            assignee: "me" | "agent";
-            /** Agent State */
-            agent_state: ("executing" | "awaiting_review") | null;
-            /** Codex Thread Id */
-            codex_thread_id: string | null;
             /** Estimated Pomos */
             estimated_pomos: number | null;
             /** Deleted At */
@@ -2639,12 +2516,6 @@ export interface components {
             repeat_rule?: string | null;
             /** Repeat From */
             repeat_from?: ("due" | "completion") | null;
-            /** Assignee */
-            assignee?: ("me" | "agent") | null;
-            /** Agent State */
-            agent_state?: ("executing" | "awaiting_review") | null;
-            /** Codex Thread Id */
-            codex_thread_id?: string | null;
         };
         /** TopicDetail */
         TopicDetail: {
@@ -2858,107 +2729,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentRunOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    execute_task: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AgentExecuteIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentRunOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    followup_task: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AgentFollowupIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentRunOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_agent_diff: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RunDiff"];
                 };
             };
             /** @description Validation Error */
@@ -5136,7 +4906,7 @@ export interface operations {
         parameters: {
             query?: {
                 list_id?: string | null;
-                view?: ("inbox" | "today" | "tomorrow" | "next7" | "completed" | "trash" | "agent") | null;
+                view?: ("inbox" | "today" | "tomorrow" | "next7" | "completed" | "trash") | null;
                 tag_id?: string | null;
                 q?: string | null;
                 status?: "open" | "done" | "all";

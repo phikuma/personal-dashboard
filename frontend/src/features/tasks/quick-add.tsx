@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react"
 import { addDays } from "date-fns"
 import { toast } from "sonner"
-import { BotIcon, CalendarIcon, FlagIcon, HashIcon, ListIcon, PlusIcon, RepeatIcon, XIcon } from "lucide-react"
+import { CalendarIcon, FlagIcon, HashIcon, ListIcon, PlusIcon, RepeatIcon, SparklesIcon, XIcon } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 import { dayLabel, toDateString } from "@/lib/dates"
@@ -50,8 +50,6 @@ function toCreate(parse: QuickParse, defaults: Omit<TaskCreate, "title">, tagIds
   if (parse.priority !== null) body.priority = parse.priority
   if (parse.listId) body.list_id = parse.listId
   if (tagIds.length) body.tag_ids = [...new Set([...(defaults.tag_ids ?? []), ...tagIds])]
-  // "@agent" on a repeating task means a scheduled agent job, not a one-off analysis.
-  if (parse.agent && parse.repeat) body.assignee = "agent"
   return body
 }
 
@@ -95,7 +93,7 @@ export function QuickAdd({ scope, placeholder }: { scope: TaskScope; placeholder
         snapshot.tags.map(async (name) => byName.get(name) ?? (await createTag.mutateAsync({ name })).id),
       )
       const task = await createTask.mutateAsync(toCreate(snapshot, defaultsFor(scope), tagIds))
-      if (snapshot.agent && !snapshot.repeat) refine.mutate(task.id, { onError: (err) => toast.error(err.message) })
+      if (snapshot.agent) refine.mutate(task.id, { onError: (err) => toast.error(err.message) })
     } catch (err) {
       toast.error((err as Error).message)
     }
@@ -148,8 +146,8 @@ export function QuickAdd({ scope, placeholder }: { scope: TaskScope; placeholder
         )
       case "agent":
         return (
-          <Chip key={token.start} icon={<BotIcon />} onRemove={remove}>
-            {parse.repeat ? "Agent 定时执行" : "Agent 完善"}
+          <Chip key={token.start} icon={<SparklesIcon />} onRemove={remove}>
+            Agent 完善
           </Chip>
         )
     }

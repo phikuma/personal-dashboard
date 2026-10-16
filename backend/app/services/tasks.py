@@ -182,7 +182,6 @@ def build(db, body):
         priority=0,
         is_all_day=True,
         repeat_from="due",
-        assignee="me",
         list_id=inbox(db).id,
     )
     relocate(db, task, placement, top=placement.get("parent_id") is None)
