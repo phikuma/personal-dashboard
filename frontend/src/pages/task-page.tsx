@@ -65,7 +65,8 @@ export function PageFrame({ title, count, actions, fullBleed, children }: FrameP
           <div className="min-h-0 flex-1">{children}</div>
         ) : (
           <div className="min-h-0 flex-1 overflow-y-auto">
-            <div className="mx-auto max-w-3xl px-3 pb-24 sm:px-6">{children}</div>
+            {/* pt-0.5 leaves room for the quick-add box's focus ring at the top of the scroll. */}
+            <div className="mx-auto max-w-3xl px-3 pt-0.5 pb-24 sm:px-6">{children}</div>
           </div>
         )}
       </div>
